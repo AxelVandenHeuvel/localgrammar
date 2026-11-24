@@ -1,0 +1,12 @@
+node_modules/
+.output/
+.wxt/
+stats.html
+web-ext.config.ts
+playwright-report/
+test-results/
+*.log
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json

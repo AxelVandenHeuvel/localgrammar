@@ -1,0 +1,34 @@
+# localgrammar
+
+Open source, fully local grammar and spelling checker for Chrome, built as a Manifest V3 extension.
+The full plan and milestones are in `docs/plan.md`.
+
+## Commands
+
+- `pnpm dev` - run the extension in a development Chrome with hot reload.
+- `pnpm build` - production build into `.output/chrome-mv3/`.
+- `pnpm typecheck`, `pnpm lint`, `pnpm format:check` - static checks.
+- `pnpm test` - unit tests (Vitest, Node).
+- `pnpm test:e2e` - builds, then runs Playwright with the real extension loaded in Chromium.
+- `pnpm check` - everything above; run it before considering a change done.
+
+## Architecture
+
+- `src/engine/` owns all checking.
+  `types.ts` defines the engine-agnostic `Issue` and `Checker` types, and `harper-checker.ts` adapts Harper to them.
+- Callers send a `CheckRequest` to the service worker (`src/entrypoints/background.ts`).
+  It creates the offscreen document on demand and forwards the request.
+- The offscreen document (`src/entrypoints/offscreen/`) keeps one dedicated worker (`src/engine/worker.ts`) that runs Harper for all tabs.
+- Message shapes live in `src/engine/protocol.ts`.
+
+## Rules
+
+- Never make network requests from extension code.
+  ESLint bans `fetch`, `XMLHttpRequest`, `WebSocket`, and `EventSource`, the CSP blocks them, and an e2e test asserts none happen.
+- Code outside `src/engine/` must not import `harper.js`; use the types in `src/engine/types.ts`.
+- Issue offsets are UTF-16 code units, matching JavaScript string indices.
+- Content scripts must not mutate a page's DOM inside editors except through native editing commands (`insertText`, `setRangeText`).
+  Our own UI lives in a shadow root.
+- WXT auto-imports are disabled; import everything explicitly (for example `import { browser } from 'wxt/browser'`).
+- TypeScript is pinned to 6.0 because `typescript-eslint` does not support TypeScript 7 yet.
+- Every behavior change comes with a unit or e2e test.

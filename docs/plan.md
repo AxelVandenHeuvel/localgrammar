@@ -1,0 +1,182 @@
+# localgrammar - Project Plan
+
+## Vision
+
+localgrammar is an open source, fully local grammar and spelling checker for Chrome.
+Your text never leaves your machine.
+There are no accounts, no telemetry, no paywalls, and no UI that covers what you are writing.
+
+## Goals for v1
+
+- Check spelling, grammar, and punctuation in English as you type, in any normal text field in Chrome.
+- Show issues as quiet underlines, with a suggestion popover on hover or click.
+- Offer an optional auto-fix mode that silently corrects high-confidence mistakes.
+- Work on Windows, macOS, Linux, and ChromeOS by running entirely inside the extension.
+- Make zero network requests, enforced by the manifest and by tests.
+
+## Non-goals for v1
+
+- AI rewrites, tone changes, or clarity suggestions (planned for a later phase with a local LLM).
+- Languages other than English.
+- Browsers other than Chrome.
+- Google Docs, which renders text on a canvas and needs dedicated support later.
+- Code editors embedded in pages (CodeMirror, Monaco), which are detected and skipped.
+
+## Engine
+
+The checking engine is [Harper](https://github.com/Automattic/harper), used through its `harper.js` package.
+Harper is a rule-based checker written in Rust and compiled to WebAssembly.
+It is not an AI model: it uses a dictionary and hand-written grammar rules, so it is fast, deterministic, and needs no GPU.
+It is Apache-2.0 licensed and checks a paragraph in milliseconds.
+
+All engine access goes through a small `Checker` interface owned by localgrammar.
+This keeps Harper replaceable, and lets us add LanguageTool or an LLM later without touching the UI.
+
+## Architecture
+
+```
+ Web page (any site)                       Extension
+ ┌──────────────────────────────┐          ┌──────────────────────────────┐
+ │ Content script               │ messages │ Engine host                  │
+ │  - finds editable fields     │ ───────► │  (offscreen document)        │
+ │  - extracts text             │          │  - Harper WASM, loaded once  │
+ │  - draws underlines          │ ◄─────── │  - shared by all tabs        │
+ │  - suggestion popover        │   lints  │                              │
+ │  - applies fixes / auto-fix  │          │ Service worker               │
+ └──────────────────────────────┘          │  - settings, per-site state  │
+                                           │ Popup + Options pages        │
+                                           └──────────────────────────────┘
+```
+
+### Content script
+
+The content script detects editable fields: `textarea`, text-like `input` elements, and `contenteditable` regions.
+It sends the field's text to the engine host after a short pause in typing (about 150 ms), and only re-checks changed paragraphs.
+All of our own UI lives inside a shadow root, so page styles cannot break it and our styles cannot break the page.
+
+### Underlines
+
+For `contenteditable` regions we use the CSS Custom Highlight API, which draws wavy underlines without changing the page's DOM.
+Not touching the DOM is the main defense against breaking rich editors like Gmail or Notion.
+For `textarea` and `input`, whose text is not part of the DOM, we use a transparent mirror element positioned exactly over the field.
+
+### Applying fixes
+
+For `textarea` and `input` we use `setRangeText` and dispatch an `input` event, so frameworks like React see the change.
+For `contenteditable` we select the range and use `insertText`, which keeps the browser's native undo stack working.
+Ctrl+Z (Cmd+Z on macOS) must always undo any fix localgrammar made, including auto-fixes.
+
+### Engine host
+
+Harper's WebAssembly is loaded once and shared across all tabs.
+This keeps memory use low compared to loading the engine into every page.
+The service worker creates an offscreen document on demand, and that document runs Harper in a dedicated worker.
+The service worker cannot host the engine itself, because Chrome stops it when idle and it cannot spawn workers.
+
+M0 measured this setup in Chromium through the real messaging path:
+
+| Check                                 | Time         |
+| ------------------------------------- | ------------ |
+| First check, including engine startup | about 470 ms |
+| Later short checks                    | about 6 ms   |
+| 18 KB document                        | about 190 ms |
+
+The full WebAssembly binary adds about 21 MB to the extension.
+
+## Suggestion UX
+
+- Issues appear as underlines only, colored by type: spelling, grammar, and style.
+- Hovering or clicking an underline opens a small popover with the explanation and one-click fixes.
+- The popover also offers "Ignore" and "Add to dictionary".
+- A keyboard shortcut jumps to the next issue and opens its popover.
+- No floating buttons, badges, counters, or sidebars on the page.
+
+## Auto-fix mode
+
+Auto-fix is off by default and can be turned on globally or per site from the popup.
+It only applies fixes that are high-confidence: an issue with exactly one suggestion, in an allowed category such as common misspellings, repeated words, doubled spaces, and sentence capitalization.
+A fix is applied only after you finish a word, never to the word you are typing, and never in a way that moves your cursor unexpectedly.
+Each auto-fix shows a brief, subtle highlight so you notice it, and Ctrl+Z undoes it.
+Users can choose which categories are allowed to auto-fix.
+
+## Settings
+
+- On or off globally, and per site.
+- Auto-fix on or off, globally and per site, with category choices.
+- Personal dictionary.
+- Enable or disable individual rules.
+- Dialect: American, British, Canadian, or Australian English.
+
+Settings are stored in `chrome.storage.local`, and optionally `chrome.storage.sync` so they follow your Chrome profile, which uses your own Google account rather than any server of ours.
+
+## Privacy guarantees
+
+- The manifest requests no network permissions beyond what is needed to run on pages.
+- The extension's content security policy forbids outgoing connections from extension pages.
+- An end-to-end test types text on a page and asserts that the extension made zero network requests.
+- No analytics, no crash reporting, no remote configuration.
+
+## Tech stack
+
+- **Language:** TypeScript in strict mode.
+- **Extension framework:** WXT (Manifest V3, Vite-based, fast reload in development).
+- **UI:** Preact for the popup, options page, and popover, to stay small.
+- **Engine:** `harper.js` (WebAssembly).
+- **Package manager:** pnpm.
+- **Lint and format:** ESLint with type-aware `typescript-eslint` rules, plus Prettier.
+- **Unit tests:** Vitest.
+- **End-to-end tests:** Playwright, loading the real extension into Chrome against a set of test pages.
+- **CI:** GitHub Actions running lint, type check, unit tests, and end-to-end tests on every pull request.
+- **License:** Apache-2.0, matching Harper.
+
+## Repository layout
+
+```
+localgrammar/
+├── src/
+│   ├── entrypoints/      # WXT entrypoints: background, content, offscreen, popup, options
+│   ├── engine/           # Checker interface and Harper adapter
+│   ├── fields/           # Field detection, text extraction, edit application per field type
+│   ├── ui/               # Underlines, popover, shared components
+│   └── settings/         # Settings schema, storage, per-site rules
+├── tests/
+│   ├── unit/
+│   └── e2e/              # Playwright tests and fixture pages (textarea, contenteditable, React, etc.)
+├── docs/
+├── CLAUDE.md
+└── README.md
+```
+
+## Milestones
+
+1. **M0 - Foundation.** Done.
+   Scaffold WXT, tooling, CI, and CLAUDE.md.
+   Spike the engine host and measure latency.
+2. **M1 - Textarea checking.**
+   Underlines, popover, and one-click fixes in `textarea` and `input` fields.
+3. **M2 - Rich text.**
+   The same experience in `contenteditable`, tested on generic editors and React-controlled fields.
+4. **M3 - Auto-fix.**
+   Auto-fix mode with categories, word-boundary timing, visual feedback, and undo.
+5. **M4 - Settings.**
+   Popup, options page, personal dictionary, per-site controls, rule toggles, and dialects.
+6. **M5 - Hardening and release.**
+   Test on real sites (Gmail, GitHub, Reddit, Slack web, LinkedIn), tune performance on long documents, and publish to the Chrome Web Store.
+
+## Later phases
+
+- An AI layer for deeper checks and rewrites, using Chrome's built-in Proofreader API (Gemini Nano) where available, or a local LLM through a small companion app (Ollama or bundled llama.cpp).
+- Firefox and other Chromium browsers.
+- Google Docs support.
+- More languages, likely through an optional local LanguageTool backend.
+
+## Main risks
+
+- **Rich editors:** sites like Gmail and Notion react badly to outside DOM changes.
+  We reduce this by never modifying their DOM except through native editing commands, and by testing real sites.
+- **Underline positioning:** scrolling, resizing, and zoom can cause misaligned underlines.
+  We recompute positions on scroll and resize, and cover this in end-to-end tests with screenshots.
+- **Auto-fix trust:** one bad auto-fix makes users turn the feature off.
+  We keep the allowed categories narrow and make undo reliable.
+- **Harper coverage:** Harper has fewer rules than LanguageTool.
+  The `Checker` interface lets us add a second engine if this becomes a real gap.

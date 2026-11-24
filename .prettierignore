@@ -1,0 +1,5 @@
+.output/
+.wxt/
+pnpm-lock.yaml
+playwright-report/
+test-results/
