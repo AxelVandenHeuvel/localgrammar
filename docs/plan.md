@@ -94,15 +94,33 @@ The full WebAssembly binary adds about 21 MB to the extension.
 ## Auto-fix mode
 
 Auto-fix is off by default and can be turned on globally or per site from the popup.
-It only applies fixes that are high-confidence: an issue with exactly one suggestion, in an allowed category such as common misspellings, repeated words, doubled spaces, and sentence capitalization.
-A fix is applied only after you finish a word, never to the word you are typing, and never in a way that moves your cursor unexpectedly.
+Each category has its own auto-fix setting, so you can auto-correct everything or only what you trust:
+
+| Category              | Examples                                | When it is applied            |
+| --------------------- | --------------------------------------- | ----------------------------- |
+| Spelling              | `problm` to `problem`                   | After you finish the word     |
+| Grammar               | `I has` to `I have`, `the the` to `the` | After you finish the sentence |
+| Style and conciseness | `in order to` to `to`                   | After you finish the sentence |
+
+Spelling and grammar fixes wait until you have moved past them, because the right fix often depends on the words that follow.
+A fix is never applied to the text you are typing, and never in a way that moves your cursor unexpectedly.
+
+Each category also has a confidence choice:
+
+- **Only when certain:** apply a fix only when the engine offers exactly one suggestion.
+- **Best guess:** apply the engine's top suggestion even when there are several.
+
+The default is "only when certain" for every category.
 Each auto-fix shows a brief, subtle highlight so you notice it, and Ctrl+Z undoes it.
-Users can choose which categories are allowed to auto-fix.
+A short "recent fixes" list in the popup lets you review and revert what was changed.
+
+Harper's rules cover spelling and grammar well, but its conciseness rules are limited.
+Rewriting whole sentences for clarity or brevity needs the later AI layer, which will plug into the same per-category auto-fix settings.
 
 ## Settings
 
 - On or off globally, and per site.
-- Auto-fix on or off, globally and per site, with category choices.
+- Auto-fix on or off, globally and per site, with an on or off switch and a confidence choice for each category.
 - Personal dictionary.
 - Enable or disable individual rules.
 - Dialect: American, British, Canadian, or Australian English.
@@ -157,7 +175,7 @@ localgrammar/
 3. **M2 - Rich text.**
    The same experience in `contenteditable`, tested on generic editors and React-controlled fields.
 4. **M3 - Auto-fix.**
-   Auto-fix mode with categories, word-boundary timing, visual feedback, and undo.
+   Auto-fix with per-category switches and confidence choices, word and sentence timing, visual feedback, undo, and a recent fixes list.
 5. **M4 - Settings.**
    Popup, options page, personal dictionary, per-site controls, rule toggles, and dialects.
 6. **M5 - Hardening and release.**
