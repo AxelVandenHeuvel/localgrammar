@@ -12,8 +12,9 @@ import {
   type WorkerResponse,
   isOffscreenCheckRequest,
 } from '../../engine/protocol';
+import { ENGINE_WORKER_PATH } from '../../engine/paths';
 
-const worker = new Worker(new URL('../../engine/worker.ts', import.meta.url), { type: 'module' });
+const worker = new Worker(browser.runtime.getURL(ENGINE_WORKER_PATH));
 const pending = new Map<number, (response: CheckResponse) => void>();
 let nextId = 0;
 

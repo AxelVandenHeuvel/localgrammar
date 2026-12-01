@@ -18,14 +18,15 @@ The full plan and milestones are in `docs/plan.md`.
   `types.ts` defines the engine-agnostic `Issue` and `Checker` types, and `harper-checker.ts` adapts Harper to them.
 - Callers send a `CheckRequest` to the service worker (`src/entrypoints/background.ts`).
   It creates the offscreen document on demand and forwards the request.
-- The offscreen document (`src/entrypoints/offscreen/`) keeps one dedicated worker (`src/engine/worker.ts`) that runs Harper for all tabs.
+- The offscreen document (`src/entrypoints/offscreen/`) keeps one dedicated worker (`src/entrypoints/engine-worker.ts`) that runs Harper for all tabs.
+  The worker and `harper.wasm` are built as real files inside the extension (paths in `src/engine/paths.ts`), because Chrome only runs workers from the extension's own origin, including under `pnpm dev`.
 - Message shapes live in `src/engine/protocol.ts`.
 
 ## Rules
 
 - Never make network requests from extension code.
   ESLint bans `fetch`, `XMLHttpRequest`, `WebSocket`, and `EventSource`, the CSP blocks them, and an e2e test asserts none happen.
-- Code outside `src/engine/` must not import `harper.js`; use the types in `src/engine/types.ts`.
+- Only `src/engine/` and the engine worker may import `harper.js`; everything else uses the types in `src/engine/types.ts`.
 - Issue offsets are UTF-16 code units, matching JavaScript string indices.
 - Content scripts must not mutate a page's DOM inside editors except through native editing commands (`insertText`, `setRangeText`).
   Our own UI lives in a shadow root.
