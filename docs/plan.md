@@ -52,18 +52,24 @@ This keeps Harper replaceable, and lets us add LanguageTool or an LLM later with
 
 The content script detects editable fields: `textarea`, text-like `input` elements, and `contenteditable` regions.
 It sends the field's text to the engine host after a short pause in typing (about 150 ms), and only re-checks changed paragraphs.
+Only the most recently used field is checked.
+Password, email, and other personal fields are skipped, as are code editors and fields that turn off spellcheck.
+While a field is checked, the browser's own spellcheck is turned off for it, so that underlines do not overlap.
+Text longer than 30,000 characters is left to the browser's spellcheck for now, because measuring it slows down typing.
 All of our own UI lives inside a shadow root, so page styles cannot break it and our styles cannot break the page.
 
 ### Underlines
 
 For `contenteditable` regions we use the CSS Custom Highlight API, which draws wavy underlines without changing the page's DOM.
 Not touching the DOM is the main defense against breaking rich editors like Gmail or Notion.
-For `textarea` and `input`, whose text is not part of the DOM, we use a transparent mirror element positioned exactly over the field.
+For `textarea` and `input`, whose text is not part of the DOM, we measure an invisible mirror with the same text layout and draw the underlines over the field.
+The overlay is shown in the browser's top layer, and underlines are hidden wherever page content covers the text.
 
 ### Applying fixes
 
-For `textarea` and `input` we use `setRangeText` and dispatch an `input` event, so frameworks like React see the change.
-For `contenteditable` we select the range and use `insertText`, which keeps the browser's native undo stack working.
+We select the range and use the browser's `insertText` editing command, in plain fields and `contenteditable` alike.
+It keeps the native undo stack working and fires the events that frameworks like React rely on.
+`setRangeText` is not an option, because it bypasses the undo stack.
 Ctrl+Z (Cmd+Z on macOS) must always undo any fix localgrammar made, including auto-fixes.
 
 ### Engine host
@@ -87,8 +93,8 @@ The full WebAssembly binary adds about 21 MB to the extension.
 
 - Issues appear as underlines only, colored by type: spelling, grammar, and style.
 - Hovering or clicking an underline opens a small popover with the explanation and one-click fixes.
-- The popover also offers "Ignore" and "Add to dictionary".
-- A keyboard shortcut jumps to the next issue and opens its popover.
+- The popover also offers "Ignore", which lasts until the page is reloaded, and "Add to dictionary" (M4).
+- A keyboard shortcut jumps to the next issue and opens its popover (M4).
 - No floating buttons, badges, counters, or sidebars on the page.
 
 ## Auto-fix mode
@@ -100,7 +106,7 @@ Each category has its own auto-fix setting, so you can auto-correct everything o
 | --------------------- | --------------------------------------- | ----------------------------- |
 | Spelling              | `problm` to `problem`                   | After you finish the word     |
 | Grammar               | `I has` to `I have`, `the the` to `the` | After you finish the sentence |
-| Style and conciseness | `in order to` to `to`                   | After you finish the sentence |
+| Style and conciseness | `very unique` to `unique`               | After you finish the sentence |
 
 Spelling and grammar fixes wait until you have moved past them, because the right fix often depends on the words that follow.
 A fix is never applied to the text you are typing, and never in a way that moves your cursor unexpectedly.
@@ -115,6 +121,8 @@ Each auto-fix shows a brief, subtle highlight so you notice it, and Ctrl+Z undoe
 A short "recent fixes" list in the popup lets you review and revert what was changed.
 
 Harper's rules cover spelling and grammar well, but its conciseness rules are limited.
+For example, it does not flag `in order to`.
+Its `WordChoice` kind also mixes real mistakes (`could of`) with style advice (`very unique`), so M3 must classify individual rules before auto-fixing them.
 Rewriting whole sentences for clarity or brevity needs the later AI layer, which will plug into the same per-category auto-fix settings.
 
 ## Settings
@@ -138,7 +146,7 @@ Settings are stored in `chrome.storage.local`, and optionally `chrome.storage.sy
 
 - **Language:** TypeScript in strict mode.
 - **Extension framework:** WXT (Manifest V3, Vite-based, fast reload in development).
-- **UI:** Preact for the popup, options page, and popover, to stay small.
+- **UI:** plain DOM code for everything injected into pages, to stay small, and Preact for the settings UI in M4.
 - **Engine:** `harper.js` (WebAssembly).
 - **Package manager:** pnpm.
 - **Lint and format:** ESLint with type-aware `typescript-eslint` rules, plus Prettier.
@@ -170,7 +178,7 @@ localgrammar/
 1. **M0 - Foundation.** Done.
    Scaffold WXT, tooling, CI, and CLAUDE.md.
    Spike the engine host and measure latency.
-2. **M1 - Textarea checking.**
+2. **M1 - Textarea checking.** Done.
    Underlines, popover, and one-click fixes in `textarea` and `input` fields.
 3. **M2 - Rich text.**
    The same experience in `contenteditable`, tested on generic editors and React-controlled fields.

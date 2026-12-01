@@ -9,7 +9,7 @@ An open source grammar and spelling checker for Chrome that runs entirely on you
 localgrammar is powered by [Harper](https://github.com/Automattic/harper), a fast rule-based grammar engine compiled to WebAssembly.
 
 > **Status:** early development.
-> The engine runs inside the extension, but in-page checking is not built yet.
+> Checking works in plain text boxes (`textarea` and `input`), but not yet in rich text editors such as Gmail's.
 > See the [plan](docs/plan.md) for milestones.
 
 ## Development

@@ -1,0 +1,201 @@
+/* `!important` in a shadow root wins over the page's styles, even its own `!important` ones. */
+:host {
+  all: initial !important;
+  position: fixed !important;
+  inset: 0 !important;
+  display: block !important;
+  width: auto !important;
+  height: auto !important;
+  overflow: clip !important;
+  pointer-events: none !important;
+  color-scheme: light dark !important;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+}
+
+/* An input shows one line of text, centered vertically. */
+.mirror[data-kind='input'] {
+  display: flex;
+  align-items: center;
+}
+
+.mirror[data-kind='input'] > div {
+  flex: 1 0 auto;
+}
+
+.clip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: clip;
+  transform-origin: 0 0;
+}
+
+.marks {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* Pages can be light or dark whatever the system theme is, so these colors work on both. */
+[data-category='spelling'] {
+  --category: #e5484d;
+}
+
+[data-category='grammar'] {
+  --category: #3e7bfa;
+}
+
+[data-category='style'] {
+  --category: #8e63e6;
+}
+
+.mark {
+  position: absolute;
+  border-radius: 3px;
+}
+
+.mark[data-active] {
+  background: color-mix(in srgb, var(--category) 16%, transparent);
+}
+
+.mark svg {
+  position: absolute;
+  bottom: -2px;
+  left: 0;
+  overflow: hidden;
+}
+
+.mark path {
+  fill: none;
+  stroke: var(--category);
+  stroke-width: 1.25;
+}
+
+.popover {
+  --bg: #ffffff;
+  --text: #1c1d21;
+  --muted: #61646d;
+  --border: #e4e5e9;
+  --hover: #f3f4f6;
+  --action: #1c1d21;
+  --action-hover: #383a42;
+  --action-text: #ffffff;
+
+  position: absolute;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 16%);
+  color: var(--text);
+  font:
+    13px/1.45 system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+  pointer-events: auto;
+  cursor: default;
+  user-select: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .popover {
+    --bg: #1c1d21;
+    --text: #ececef;
+    --muted: #9a9ca5;
+    --border: #3a3b43;
+    --hover: #2a2b31;
+    --action: #ececef;
+    --action-hover: #ffffff;
+    --action-text: #1c1d21;
+  }
+}
+
+.category {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.category::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--category);
+  content: '';
+}
+
+.message {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.message strong {
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+button {
+  max-width: 100%;
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--hover);
+}
+
+button:focus-visible {
+  outline: 2px solid #3e7bfa;
+  outline-offset: 1px;
+}
+
+.fix:first-child {
+  border-color: transparent;
+  background: var(--action);
+  color: var(--action-text);
+}
+
+.fix:first-child:hover {
+  background: var(--action-hover);
+}
+
+.ignore {
+  border-color: transparent;
+  color: var(--muted);
+}

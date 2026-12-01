@@ -10,27 +10,33 @@ import {
 
 const OFFSCREEN_PATH = '/offscreen.html';
 
-let creatingOffscreen: Promise<void> | undefined;
+let ensuringOffscreen: Promise<void> | undefined;
 
-/** Creates the offscreen engine host if it does not exist yet. Safe to call concurrently. */
-async function ensureOffscreen(): Promise<void> {
-  const url = browser.runtime.getURL(OFFSCREEN_PATH);
+/**
+ * Makes sure the offscreen engine host exists and has finished loading.
+ *
+ * Concurrent callers share one attempt, covering both the lookup and the creation. Otherwise a
+ * caller could find a document that is still loading and message it before it is listening.
+ */
+function ensureOffscreen(): Promise<void> {
+  ensuringOffscreen ??= createOffscreenIfMissing().finally(() => {
+    ensuringOffscreen = undefined;
+  });
+  return ensuringOffscreen;
+}
+
+async function createOffscreenIfMissing(): Promise<void> {
   const existing = await browser.runtime.getContexts({
     contextTypes: ['OFFSCREEN_DOCUMENT'],
-    documentUrls: [url],
+    documentUrls: [browser.runtime.getURL(OFFSCREEN_PATH)],
   });
   if (existing.length > 0) return;
 
-  creatingOffscreen ??= browser.offscreen
-    .createDocument({
-      url: OFFSCREEN_PATH,
-      reasons: ['WORKERS'],
-      justification: 'Runs the local grammar engine in a worker so text never leaves the device.',
-    })
-    .finally(() => {
-      creatingOffscreen = undefined;
-    });
-  await creatingOffscreen;
+  await browser.offscreen.createDocument({
+    url: OFFSCREEN_PATH,
+    reasons: ['WORKERS'],
+    justification: 'Runs the local grammar engine in a worker so text never leaves the device.',
+  });
 }
 
 async function check(text: string): Promise<CheckResponse> {

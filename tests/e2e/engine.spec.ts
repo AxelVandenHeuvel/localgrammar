@@ -48,6 +48,20 @@ test('checks text through the offscreen engine host', async ({ context, extensio
   expect(long.result.ok).toBe(true);
 });
 
+test('answers every check that arrives while the engine is starting', async ({
+  context,
+  extensionId,
+}) => {
+  const page = await context.newPage();
+  // The popup starts the engine as soon as it loads, so these checks race with its startup.
+  await page.goto(`chrome-extension://${extensionId}/popup.html`, { waitUntil: 'commit' });
+
+  const responses = await Promise.all(
+    Array.from({ length: 20 }, (_, index) => check(page, `A problm, number ${String(index)}.`)),
+  );
+  expect(responses.filter((response) => !response.ok)).toEqual([]);
+});
+
 test('makes no network requests while checking', async ({ context, extensionId }) => {
   const external: string[] = [];
   context.on('request', (request) => {

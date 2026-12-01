@@ -21,6 +21,10 @@ The full plan and milestones are in `docs/plan.md`.
 - The offscreen document (`src/entrypoints/offscreen/`) keeps one dedicated worker (`src/entrypoints/engine-worker.ts`) that runs Harper for all tabs.
   The worker and `harper.wasm` are built as real files inside the extension (paths in `src/engine/paths.ts`), because Chrome only runs workers from the extension's own origin, including under `pnpm dev`.
 - Message shapes live in `src/engine/protocol.ts`.
+- The content script (`src/entrypoints/content.ts`) runs one `FieldSession` (`src/content/field-session.ts`) for the most recently used field.
+- `src/fields/` decides which fields are checked and applies edits to them.
+- `src/ui/` draws the overlay: `text-mirror.ts` measures where text sits, `underlines.ts` draws over it, and `popover.ts` shows fixes.
+  Use `paddingBox` for field geometry, because Chrome's `clientWidth` and `clientLeft` mean something different for an `input`.
 
 ## Rules
 
@@ -28,7 +32,9 @@ The full plan and milestones are in `docs/plan.md`.
   ESLint bans `fetch`, `XMLHttpRequest`, `WebSocket`, and `EventSource`, the CSP blocks them, and an e2e test asserts none happen.
 - Only `src/engine/` and the engine worker may import `harper.js`; everything else uses the types in `src/engine/types.ts`.
 - Issue offsets are UTF-16 code units, matching JavaScript string indices.
-- Content scripts must not mutate a page's DOM inside editors except through native editing commands (`insertText`, `setRangeText`).
+- Content scripts must not mutate a page's DOM inside editors except through native editing commands (`insertText`, `delete`).
+  Never use `setRangeText` or set `value`, because they break undo.
+  The only attribute we change is `spellcheck`, which is restored when checking stops.
   Our own UI lives in a shadow root.
 - WXT auto-imports are disabled; import everything explicitly (for example `import { browser } from 'wxt/browser'`).
 - TypeScript is pinned to 6.0 because `typescript-eslint` does not support TypeScript 7 yet.

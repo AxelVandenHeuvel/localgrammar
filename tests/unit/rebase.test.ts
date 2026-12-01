@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+
+import { rebaseIssues } from '../../src/engine/rebase';
+import type { Issue } from '../../src/engine/types';
+
+/** Rebases an issue on `word` and returns the text it covers afterwards. */
+function rebase(before: string, after: string, word = 'problm'): string | undefined {
+  const start = before.indexOf(word);
+  const issue: Issue = {
+    start,
+    end: start + word.length,
+    category: 'spelling',
+    rule: 'Spelling',
+    message: '',
+    fixes: [],
+  };
+  const [rebased] = rebaseIssues([issue], before, after);
+  return rebased && after.slice(rebased.start, rebased.end);
+}
+
+describe('rebaseIssues', () => {
+  it.each([
+    ['unchanged text', 'A problm here.', 'A problm here.'],
+    ['an insertion before', 'A problm here.', 'Such a big problm here.'],
+    ['a deletion before', 'What a problm here.', 'A problm here.'],
+    ['an insertion after', 'A problm here.', 'A problm right here.'],
+    ['a space typed right after', 'A problm', 'A problm '],
+    ['punctuation typed right before', 'A problm', 'A "problm'],
+  ])('keeps an issue after %s', (_name, before, after) => {
+    expect(rebase(before, after)).toBe('problm');
+  });
+
+  it.each([
+    ['its text is edited', 'A problm here.', 'A problem here.'],
+    ['its text is deleted', 'A problm here.', 'A here.'],
+    ['its word is extended at the end', 'A problm', 'A problms'],
+    ['its word is extended at the start', 'A problm', 'A xproblm'],
+    ['everything is replaced', 'A problm', ''],
+  ])('drops an issue when %s', (_name, before, after) => {
+    expect(rebase(before, after)).toBeUndefined();
+  });
+});
