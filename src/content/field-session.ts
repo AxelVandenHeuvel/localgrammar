@@ -1,11 +1,11 @@
-import { rebaseIssues } from '../engine/rebase';
+import { rebaseIssues, reuseIssues } from '../engine/rebase';
 import { ParagraphChecker } from '../engine/paragraph-checker';
-import type { Checker, Issue } from '../engine/types';
-import { applyEdit, fitsField, toEdit } from '../fields/edit';
-import { type TextField, isEditableTextField } from '../fields/eligibility';
+import type { Checker, Fix, Issue } from '../engine/types';
+import { toEdit } from '../fields/edit';
+import type { Field } from '../fields/field';
 import { Overlay } from '../ui/overlay';
 import { SuggestionPopover } from '../ui/popover';
-import { Underlines } from '../ui/underlines';
+import type { Underlines } from '../ui/underlines';
 
 /** How long to wait after a change before checking. */
 const CHECK_DELAY = 150;
@@ -13,13 +13,13 @@ const CHECK_DELAY = 150;
 const TYPING_DELAY = 1000;
 /** How often to look for changes that fire no event, such as the field moving or being cleared. */
 const SYNC_INTERVAL = 200;
+/** How often to look for changes that cannot be observed, such as styles that hide text. */
+const REFRESH_INTERVAL = 2000;
 const HOVER_OPEN_DELAY = 150;
 /** Long enough to move the pointer across the gap between the underline and the popover. */
 const HOVER_CLOSE_DELAY = 250;
-/** Longer texts are left to the browser's spellcheck, because measuring them slows down typing. */
-const MAX_LENGTH = 30_000;
 
-/** Checks one text field and shows its issues, from creation until {@link destroy}. */
+/** Checks one field and shows its issues, from creation until {@link destroy}. */
 export class FieldSession {
   private readonly checker: Checker;
   private readonly overlay = new Overlay();
@@ -28,9 +28,12 @@ export class FieldSession {
   private readonly listeners = new AbortController();
   private readonly originalSpellcheck: string | null;
   private readonly syncTimer: ReturnType<typeof setInterval>;
+  private readonly refreshTimer: ReturnType<typeof setInterval>;
+  private updateFrame: number | undefined;
 
   /** The text that `issues` refers to. */
   private text = '';
+  private isTooLong = false;
   private issues: Issue[] = [];
   private visibleIssues: Issue[] = [];
 
@@ -38,6 +41,8 @@ export class FieldSession {
   private checkAgain = false;
   private checkTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** Whether the user is composing text, for example in Japanese, which edits would disrupt. */
+  private composing = false;
   private typing = false;
   private typingTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -49,60 +54,86 @@ export class FieldSession {
   private closeTimer: ReturnType<typeof setTimeout> | undefined;
 
   /**
+   * @param createUnderlines Creates the kind of underlines that suits the field.
    * @param ignored Keys of issues the user ignored, shared by every field on the page.
    */
   constructor(
-    readonly field: TextField,
+    readonly field: Field,
+    createUnderlines: (overlay: Overlay) => Underlines,
     checker: Checker,
     private readonly ignored: Set<string>,
   ) {
     this.checker = new ParagraphChecker(checker);
-    this.underlines = new Underlines(field, this.overlay);
+    this.underlines = createUnderlines(this.overlay);
     this.overlay.append(this.popover.element);
-    this.originalSpellcheck = field.getAttribute('spellcheck');
+    this.originalSpellcheck = field.element.getAttribute('spellcheck');
 
     this.listen();
     this.syncTimer = setInterval(() => {
       if (!document.hidden) this.sync();
     }, SYNC_INTERVAL);
+    this.refreshTimer = setInterval(() => {
+      if (document.hidden) return;
+      this.field.invalidate();
+      this.updateText();
+    }, REFRESH_INTERVAL);
     this.updateText();
-  }
-
-  /** Whether the field is still on the page and editable. */
-  get isValid(): boolean {
-    return this.field.isConnected && isEditableTextField(this.field);
   }
 
   destroy(): void {
     if (this.listeners.signal.aborted) return;
     this.listeners.abort();
+    this.restoreNativeSpellcheck();
     clearInterval(this.syncTimer);
+    clearInterval(this.refreshTimer);
+    if (this.updateFrame !== undefined) cancelAnimationFrame(this.updateFrame);
     clearTimeout(this.checkTimer);
     clearTimeout(this.typingTimer);
     this.closePopover();
+    this.underlines.clear();
     this.overlay.hide();
-    this.restoreNativeSpellcheck();
   }
 
   private listen(): void {
     const { signal } = this.listeners;
     const passive = { capture: true, passive: true, signal };
+    const { element } = this.field;
 
-    this.field.addEventListener(
+    this.field.observe(() => {
+      this.scheduleUpdate();
+    }, signal);
+    element.addEventListener(
+      'compositionstart',
+      () => {
+        this.composing = true;
+        this.closePopover();
+      },
+      { signal },
+    );
+    // Editors that cancel the browser's editing and do their own never fire `input`.
+    element.addEventListener(
+      'beforeinput',
+      () => {
+        this.startTyping();
+      },
+      { signal },
+    );
+    element.addEventListener(
       'input',
       () => {
         this.onInput();
       },
       { signal },
     );
-    this.field.addEventListener(
+    element.addEventListener(
       'compositionend',
       () => {
+        this.composing = false;
         this.onInput();
       },
       { signal },
     );
-    this.field.addEventListener(
+    element.addEventListener(
       'blur',
       () => {
         this.stopTyping();
@@ -157,12 +188,24 @@ export class FieldSession {
   // Checking
 
   private onInput(): void {
+    this.startTyping();
+    this.scheduleUpdate();
+  }
+
+  /** Updates before the next paint, once for however many changes happen until then. */
+  private scheduleUpdate(): void {
+    this.updateFrame ??= requestAnimationFrame(() => {
+      this.updateFrame = undefined;
+      this.updateText();
+    });
+  }
+
+  private startTyping(): void {
     this.typing = true;
     clearTimeout(this.typingTimer);
     this.typingTimer = setTimeout(() => {
       this.stopTyping();
     }, TYPING_DELAY);
-    this.updateText();
   }
 
   private stopTyping(): void {
@@ -174,11 +217,14 @@ export class FieldSession {
 
   private updateText(): void {
     // Never read a field that stopped qualifying, such as one that became a password field.
-    const value = this.isValid ? this.field.value : '';
-    if (value !== this.text) {
+    const value = this.field.isValid ? this.field.readText() : '';
+    const text = value ?? '';
+    const isTooLong = value === null;
+    if (text !== this.text || isTooLong !== this.isTooLong) {
       this.closePopover();
-      this.issues = rebaseIssues(this.issues, this.text, value);
-      this.text = value;
+      this.issues = rebaseIssues(this.issues, this.text, text);
+      this.text = text;
+      this.isTooLong = isTooLong;
       clearTimeout(this.checkTimer);
       this.checkTimer = setTimeout(() => void this.check(), CHECK_DELAY);
     }
@@ -196,15 +242,14 @@ export class FieldSession {
       do {
         this.checkAgain = false;
         const { text } = this;
-        const issues = text.length > MAX_LENGTH ? [] : await this.checker.check(text);
+        const issues = await this.checker.check(text);
         if (this.listeners.signal.aborted) return;
         // If the text changed meanwhile, another check is already scheduled.
         if (text !== this.text) continue;
 
-        if (text.length > MAX_LENGTH) this.restoreNativeSpellcheck();
+        if (this.isTooLong) this.restoreNativeSpellcheck();
         else this.replaceNativeSpellcheck();
-        this.issues = issues;
-        this.closePopover();
+        this.issues = reuseIssues(this.issues, issues);
         this.render();
       } while (this.needsAnotherCheck());
     } catch (error) {
@@ -222,42 +267,42 @@ export class FieldSession {
 
   /** Turns off the browser's own underlines, which would overlap ours. */
   private replaceNativeSpellcheck(): void {
-    if (this.field.spellcheck) this.field.spellcheck = false;
+    if (this.field.element.spellcheck) this.field.element.spellcheck = false;
   }
 
   private restoreNativeSpellcheck(): void {
-    if (this.originalSpellcheck === null) this.field.removeAttribute('spellcheck');
-    else this.field.setAttribute('spellcheck', this.originalSpellcheck);
+    const { element } = this.field;
+    if (this.originalSpellcheck === null) element.removeAttribute('spellcheck');
+    else element.setAttribute('spellcheck', this.originalSpellcheck);
   }
 
   // Showing issues
 
   private render(): void {
+    // Unfinished words look like mistakes, so leave the one being typed alone.
+    const typingAt = this.typing ? this.field.caret : null;
     this.visibleIssues = this.issues.filter(
-      (issue) => !this.ignored.has(this.ignoreKey(issue)) && !this.isBeingTyped(issue),
+      (issue) => issue.end !== typingAt && !this.ignored.has(this.ignoreKey(issue)),
     );
+    if (this.openIssue && !this.visibleIssues.includes(this.openIssue)) this.closePopover();
     if (this.visibleIssues.length === 0) {
       this.closePopover();
+      this.underlines.clear();
       this.overlay.hide();
       return;
     }
-    this.overlay.show(this.field);
+    if (this.underlines.needsOverlay) this.overlay.show(this.field.element);
     this.underlines.render(this.text, this.visibleIssues);
     this.underlines.setActive(this.openIssue);
   }
 
-  /** Unfinished words look like mistakes, so leave the one being typed alone. */
-  private isBeingTyped(issue: Issue): boolean {
-    return this.typing && this.field.selectionEnd === issue.end;
-  }
-
   private sync(): void {
-    if (!this.isValid || this.field.value !== this.text) {
+    if (!this.field.isValid || (this.field.readText() ?? '') !== this.text) {
       this.updateText();
       return;
     }
     if (this.visibleIssues.length === 0) return;
-    this.overlay.show(this.field);
+    if (this.underlines.needsOverlay || this.openIssue) this.overlay.show(this.field.element);
     this.underlines.sync();
     // Close the popover if its text has moved out of view or been covered.
     if (this.openIssue && !this.underlines.anchorFor(this.openIssue)) this.closePopover();
@@ -266,25 +311,21 @@ export class FieldSession {
   private onViewportChange(): void {
     if (this.visibleIssues.length === 0) return;
     this.closePopover();
-    this.underlines.sync();
+    if (this.field.isValid) this.underlines.sync();
   }
 
   // Popover
 
   private onPointerMove(event: PointerEvent): void {
     if (event.pointerType === 'touch') return;
-    const target = event.composedPath()[0];
     if (this.isOverlayEvent(event)) {
       clearTimeout(this.closeTimer);
       this.closeTimer = undefined;
       return;
     }
 
-    const issue =
-      target === this.field && event.buttons === 0
-        ? this.underlines.issueAt(event.clientX, event.clientY)
-        : undefined;
-    if (!issue || !this.visibleIssues.includes(issue)) {
+    const issue = event.buttons === 0 ? this.issueAt(event) : undefined;
+    if (!issue) {
       this.leaveIssue();
       return;
     }
@@ -314,11 +355,8 @@ export class FieldSession {
 
   private onPointerDown(event: PointerEvent): void {
     if (this.isOverlayEvent(event)) return;
-    const issue =
-      event.composedPath()[0] === this.field && event.button === 0
-        ? this.underlines.issueAt(event.clientX, event.clientY)
-        : undefined;
-    if (issue && this.visibleIssues.includes(issue)) this.openPopover(issue, event.clientY);
+    const issue = event.button === 0 ? this.issueAt(event) : undefined;
+    if (issue) this.openPopover(issue, event.clientY);
     else this.closePopover();
   }
 
@@ -330,28 +368,33 @@ export class FieldSession {
     this.closePopover();
   }
 
+  private issueAt(event: PointerEvent): Issue | undefined {
+    if (!event.composedPath().includes(this.field.element)) return undefined;
+    return this.underlines.issueAt(event.clientX, event.clientY);
+  }
+
   private isOverlayEvent(event: Event): boolean {
     return event.composedPath().includes(this.overlay.element);
   }
 
   private openPopover(issue: Issue, y: number): void {
     this.closePopover();
+    if (this.composing) return;
     const anchor = this.underlines.anchorFor(issue, y);
     if (!anchor) return;
 
     const { text } = this;
     this.openIssue = issue;
+    this.overlay.show(this.field.element);
     this.underlines.setActive(issue);
     this.popover.show({
       issue,
       original: text.slice(issue.start, issue.end),
-      fixes: issue.fixes.filter((fix) => fitsField(this.field, toEdit(issue, fix))),
+      fixes: issue.fixes.filter((fix) => this.field.canApply(toEdit(issue, fix))),
       anchor,
       onFix: (fix) => {
         this.closePopover();
-        applyEdit(this.field, toEdit(issue, fix), text);
-        // A fix is finished text, so do not treat the word at the cursor as still being typed.
-        this.stopTyping();
+        void this.applyFix(issue, fix, text);
       },
       onIgnore: () => {
         this.ignored.add(this.ignoreKey(issue));
@@ -359,6 +402,13 @@ export class FieldSession {
         this.render();
       },
     });
+  }
+
+  private async applyFix(issue: Issue, fix: Fix, text: string): Promise<void> {
+    if (this.composing) return;
+    await this.field.apply(toEdit(issue, fix), text);
+    // A fix is finished text, so do not treat the word at the cursor as still being typed.
+    if (!this.listeners.signal.aborted) this.stopTyping();
   }
 
   private closePopover(): void {
@@ -370,6 +420,7 @@ export class FieldSession {
     this.openIssue = undefined;
     this.underlines.setActive(undefined);
     this.popover.hide();
+    if (!this.underlines.needsOverlay) this.overlay.hide();
   }
 
   private ignoreKey(issue: Issue): string {

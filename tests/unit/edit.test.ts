@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Fix, Issue } from '../../src/engine/types';
-import { mapOffset, toEdit } from '../../src/fields/edit';
+import { applyToText, mapOffset, toEdit, trimEdit } from '../../src/fields/edit';
 import { fixLabel } from '../../src/ui/fix-label';
 
 const issue: Issue = {
@@ -40,6 +40,24 @@ describe('mapOffset', () => {
     ['after it', 12, 14],
   ])('maps an offset %s', (_name, offset, expected) => {
     expect(mapOffset(offset, edit)).toBe(expected);
+  });
+});
+
+describe('trimEdit', () => {
+  it.each([
+    ['problm', 'problem', { start: 7, end: 7, text: 'e' }],
+    ['the the', 'the', { start: 5, end: 9, text: '' }],
+    ['has', 'have', { start: 4, end: 5, text: 've' }],
+    ['same', 'same', { start: 6, end: 6, text: '' }],
+    // These emoji share their first UTF-16 code unit, which must not be split off.
+    ['😀', '😁', { start: 2, end: 4, text: '😁' }],
+  ])('reduces "%s" to "%s"', (before, after, expected) => {
+    const text = `A ${before}`;
+    const trimmed = trimEdit({ start: 2, end: text.length, text: after }, text);
+
+    expect(applyToText(trimmed, text)).toBe(`A ${after}`);
+    expect(trimmed.text).toBe(expected.text);
+    expect(trimmed.end - trimmed.start).toBe(expected.end - expected.start);
   });
 });
 

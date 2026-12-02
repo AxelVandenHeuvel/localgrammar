@@ -40,3 +40,13 @@ export function rebaseIssues(issues: readonly Issue[], before: string, after: st
     return [];
   });
 }
+
+/**
+ * Returns `next`, but with the same objects as `previous` for issues that have not changed.
+ *
+ * This lets a popover stay open when a new check finds the same issue again.
+ */
+export function reuseIssues(previous: readonly Issue[], next: readonly Issue[]): Issue[] {
+  const known = new Map(previous.map((issue) => [JSON.stringify(issue), issue]));
+  return next.map((issue) => known.get(JSON.stringify(issue)) ?? issue);
+}

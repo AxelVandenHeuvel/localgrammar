@@ -1,26 +1,9 @@
-import type { BrowserContext, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
 import { expect, test } from './fixtures';
+import { marks, open, popover } from './page';
 
-const URL = 'https://localgrammar.test/';
 const TEXT = 'There is a problm here.';
-
-/** Opens a page with the given body on a fake website that never touches the network. */
-async function open(context: BrowserContext, body: string, headers = {}): Promise<Page> {
-  await context.route(`${URL}**`, (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      headers,
-      body: `<!doctype html><html lang="en"><title>Test</title><body>${body}</body></html>`,
-    }),
-  );
-  const page = await context.newPage();
-  await page.goto(URL);
-  return page;
-}
-
-const marks = (page: Page) => page.locator('localgrammar-overlay .mark:visible');
-const popover = (page: Page) => page.locator('localgrammar-overlay .popover');
 
 /** Moves the pointer over, or clicks, the middle of the first underlined text. */
 async function pointAtMark(page: Page, action: 'move' | 'click' = 'move'): Promise<void> {
@@ -167,14 +150,18 @@ test.describe('underlines', () => {
   });
 
   test('leave the word being typed alone until the user pauses', async ({ context }) => {
-    const page = await open(context, '<textarea style="width: 400px"></textarea>');
+    const page = await open(context, '<textarea style="width: 400px">One sentance.</textarea>');
     await page.locator('textarea').focus();
-    await page.keyboard.type('There is a problm');
-    await page.waitForTimeout(500);
-    expect(await marks(page).count()).toBe(0);
+    await page.keyboard.press('ControlOrMeta+ArrowDown');
+    // The engine is running once this appears, so the next check is fast.
+    await expect(marks(page)).toHaveCount(1);
+
+    await page.keyboard.type(' There is a problm');
+    await page.waitForTimeout(600);
+    expect(await marks(page).count()).toBe(1);
 
     await page.keyboard.type(' ');
-    await expect(marks(page)).toHaveCount(1);
+    await expect(marks(page)).toHaveCount(2);
   });
 
   test('clear when the page empties the field', async ({ context }) => {
@@ -325,6 +312,39 @@ test.describe('popover', () => {
     await pointAtMark(page);
     await popover(page).getByRole('button', { name: 'Ignore' }).click();
     await expect(marks(page)).toHaveCount(0);
+  });
+
+  test('does not leave text selected when the page blocks a fix', async ({ context }) => {
+    const page = await open(
+      context,
+      `<textarea style="width: 400px; height: 100px">${TEXT}</textarea><script>
+        const field = document.querySelector('textarea');
+        field.setSelectionRange(field.value.length, field.value.length);
+        field.addEventListener('beforeinput', (event) => {
+          if (event.data?.length > 1) event.preventDefault();
+        });
+      </script>`,
+    );
+    await page.locator('textarea').focus();
+    await expect(marks(page)).toHaveCount(1);
+    await pointAtMark(page);
+    await popover(page).getByRole('button', { name: 'problem', exact: true }).click();
+    await page.keyboard.type('X');
+    await expect(page.locator('textarea')).toHaveValue(`${TEXT}X`);
+  });
+
+  test('skips fields that mask their text', async ({ context }) => {
+    const page = await open(
+      context,
+      `<input value="${TEXT}" style="width: 400px; -webkit-text-security: disc">
+      <textarea style="width: 400px">${TEXT}</textarea>`,
+    );
+    await page.locator('input').focus();
+    await page.waitForTimeout(1000);
+    await expect(page.locator('localgrammar-overlay')).toHaveCount(0);
+
+    await page.locator('textarea').focus();
+    await expect(marks(page)).toHaveCount(1);
   });
 
   test('works inside a modal dialog without closing it', async ({ context }) => {

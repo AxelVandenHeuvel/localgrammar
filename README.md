@@ -9,7 +9,8 @@ An open source grammar and spelling checker for Chrome that runs entirely on you
 localgrammar is powered by [Harper](https://github.com/Automattic/harper), a fast rule-based grammar engine compiled to WebAssembly.
 
 > **Status:** early development.
-> Checking works in plain text boxes (`textarea` and `input`), but not yet in rich text editors such as Gmail's.
+> Checking works in plain text boxes and rich text editors (`contenteditable`), but not in Google Docs.
+> Automatic fixes and settings are not built yet.
 > See the [plan](docs/plan.md) for milestones.
 
 ## Development

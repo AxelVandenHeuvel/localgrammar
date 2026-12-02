@@ -1,5 +1,4 @@
 import type { Fix, Issue } from '../engine/types';
-import type { TextField } from './eligibility';
 
 /** Replaces the text between two UTF-16 offsets. */
 export interface Edit {
@@ -19,6 +18,10 @@ export function toEdit(issue: Issue, fix: Fix): Edit {
   }
 }
 
+export function applyToText(edit: Edit, text: string): string {
+  return text.slice(0, edit.start) + edit.text + text.slice(edit.end);
+}
+
 /** Where an offset ends up after an edit. Offsets inside the replaced text move to its end. */
 export function mapOffset(offset: number, edit: Edit): number {
   if (offset <= edit.start) return offset;
@@ -26,35 +29,54 @@ export function mapOffset(offset: number, edit: Edit): number {
   return offset + edit.text.length - (edit.end - edit.start);
 }
 
-/** Whether the edit respects the field's `maxlength`, which would otherwise cut the text short. */
-export function fitsField(field: TextField, edit: Edit): boolean {
-  const length = field.value.length + edit.text.length - (edit.end - edit.start);
-  return field.maxLength < 0 || length <= field.maxLength || length <= field.value.length;
+/** Shrinks an edit of `text` to the characters that really change, without splitting any. */
+export function trimEdit(edit: Edit, text: string): Edit {
+  const before = Array.from(text.slice(edit.start, edit.end));
+  const after = Array.from(edit.text);
+  const shortest = Math.min(before.length, after.length);
+
+  let prefix = 0;
+  while (prefix < shortest && before[prefix] === after[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < shortest - prefix && before.at(-1 - suffix) === after.at(-1 - suffix)) suffix++;
+
+  return {
+    start: edit.start + before.slice(0, prefix).join('').length,
+    end: edit.end - before.slice(before.length - suffix).join('').length,
+    text: after.slice(prefix, after.length - suffix).join(''),
+  };
 }
 
 /**
- * Applies an edit as if the user had typed it, keeping their cursor and scroll position.
+ * Replaces the selected text in a field, following the same steps as real typing.
  *
- * Does nothing if the field no longer contains `expected`.
+ * Browsers fire `beforeinput` when the user types, but Chrome does not when a script edits. Editors
+ * such as Slate update their own document in response to it, and cancel it when they handle the
+ * edit themselves. Without it, the page would show the fix while the editor kept the old text.
+ *
+ * @param targetRanges What is replaced, for rich text. Form fields have none.
+ * @returns Whether the browser made the edit, rather than the page handling or blocking it.
  */
-export function applyEdit(field: TextField, edit: Edit, expected: string): void {
-  // Focusing can run page code that changes the field, so compare the text afterwards.
-  field.focus({ preventScroll: true });
-  if (field.value !== expected || !fitsField(field, edit)) return;
+export function replaceSelection(
+  field: HTMLElement,
+  text: string,
+  targetRanges: StaticRange[] = [],
+): boolean {
+  const isDeletion = text === '';
+  const proceed = field.dispatchEvent(
+    new InputEvent('beforeinput', {
+      inputType: isDeletion ? 'deleteContentBackward' : 'insertText',
+      data: isDeletion ? null : text,
+      targetRanges,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    }),
+  );
+  if (!proceed) return false;
 
-  const { scrollLeft, scrollTop } = field;
-  const selectionStart = mapOffset(field.selectionStart ?? edit.end, edit);
-  const selectionEnd = mapOffset(field.selectionEnd ?? edit.end, edit);
-  const direction = field.selectionDirection ?? 'none';
-
-  field.setSelectionRange(edit.start, edit.end);
   // execCommand is deprecated but has no replacement: it is the only way to edit a field that keeps
-  // the browser's undo history. It also fires the events that frameworks such as React rely on.
+  // the browser's undo history. It also fires the `input` event that frameworks rely on.
   // eslint-disable-next-line @typescript-eslint/no-deprecated
-  document.execCommand(edit.text === '' ? 'delete' : 'insertText', false, edit.text);
-
-  const result = expected.slice(0, edit.start) + edit.text + expected.slice(edit.end);
-  if (field.value !== result) return; // The page handled the edit in its own way.
-  field.setSelectionRange(selectionStart, selectionEnd, direction);
-  field.scrollTo({ left: scrollLeft, top: scrollTop, behavior: 'instant' });
+  return document.execCommand(isDeletion ? 'delete' : 'insertText', false, text);
 }

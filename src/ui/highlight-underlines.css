@@ -1,0 +1,32 @@
+/* The colors match overlay.css. They cannot be shared, because this is applied to the page. */
+::highlight(localgrammar-spelling),
+::highlight(localgrammar-grammar),
+::highlight(localgrammar-style) {
+  text-decoration: underline wavy 1px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 2px;
+}
+
+::highlight(localgrammar-spelling) {
+  text-decoration-color: #e5484d;
+}
+
+::highlight(localgrammar-grammar) {
+  text-decoration-color: #3e7bfa;
+}
+
+::highlight(localgrammar-style) {
+  text-decoration-color: #8e63e6;
+}
+
+::highlight(localgrammar-active-spelling) {
+  background-color: rgb(229 72 77 / 16%);
+}
+
+::highlight(localgrammar-active-grammar) {
+  background-color: rgb(62 123 250 / 16%);
+}
+
+::highlight(localgrammar-active-style) {
+  background-color: rgb(142 99 230 / 16%);
+}

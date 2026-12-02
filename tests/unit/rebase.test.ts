@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { rebaseIssues } from '../../src/engine/rebase';
+import { rebaseIssues, reuseIssues } from '../../src/engine/rebase';
 import type { Issue } from '../../src/engine/types';
 
 /** Rebases an issue on `word` and returns the text it covers afterwards. */
@@ -38,5 +38,23 @@ describe('rebaseIssues', () => {
     ['everything is replaced', 'A problm', ''],
   ])('drops an issue when %s', (_name, before, after) => {
     expect(rebase(before, after)).toBeUndefined();
+  });
+});
+
+describe('reuseIssues', () => {
+  it('keeps the objects of unchanged issues only', () => {
+    const issue = (start: number): Issue => ({
+      start,
+      end: start + 3,
+      category: 'spelling',
+      rule: 'Spelling',
+      message: '',
+      fixes: [{ kind: 'replace', text: 'fix' }],
+    });
+    const kept = issue(0);
+    const result = reuseIssues([kept, issue(5)], [issue(0), issue(9)]);
+
+    expect(result[0]).toBe(kept);
+    expect(result).toEqual([issue(0), issue(9)]);
   });
 });

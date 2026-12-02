@@ -62,6 +62,8 @@ All of our own UI lives inside a shadow root, so page styles cannot break it and
 
 For `contenteditable` regions we use the CSS Custom Highlight API, which draws wavy underlines without changing the page's DOM.
 Not touching the DOM is the main defense against breaking rich editors like Gmail or Notion.
+The editor's content is read into plain text along with a map back to its text nodes.
+Code, quoted email replies, and text that cannot be edited, such as mentions, are never underlined.
 For `textarea` and `input`, whose text is not part of the DOM, we measure an invisible mirror with the same text layout and draw the underlines over the field.
 The overlay is shown in the browser's top layer, and underlines are hidden wherever page content covers the text.
 
@@ -70,6 +72,16 @@ The overlay is shown in the browser's top layer, and underlines are hidden where
 We select the range and use the browser's `insertText` editing command, in plain fields and `contenteditable` alike.
 It keeps the native undo stack working and fires the events that frameworks like React rely on.
 `setRangeText` is not an option, because it bypasses the undo stack.
+
+Chrome does not fire `beforeinput` for scripted edits, so we send it first and only edit if the page does not cancel it.
+Editors such as Slate update their own document in response to it.
+Without it, the page shows the fix while the editor keeps, and later saves, the old text.
+Selecting, editing, and deselecting happen in one step, because a key pressed while the text is selected would replace it.
+If the browser made the edit, the cursor goes back immediately.
+If the editor handled it, the cursor stays at the fix until the page shows the result, because the editor's own cursor is there too.
+Anything typed in that moment, usually about one frame, can land after the fix.
+That is acceptable for a click, but M3 must solve it before fixing text while the user types.
+Edits that would delete hidden content, images, or anything else that is not in the text are refused, and fixes are not offered while the user is composing text with an input method.
 Ctrl+Z (Cmd+Z on macOS) must always undo any fix localgrammar made, including auto-fixes.
 
 ### Engine host
@@ -180,7 +192,8 @@ localgrammar/
    Spike the engine host and measure latency.
 2. **M1 - Textarea checking.** Done.
    Underlines, popover, and one-click fixes in `textarea` and `input` fields.
-3. **M2 - Rich text.**
+3. **M2 - Rich text.** Done.
+   Tested with ProseMirror, Lexical, Slate, and Quill, comparing each editor's own document with the page.
    The same experience in `contenteditable`, tested on generic editors and React-controlled fields.
 4. **M3 - Auto-fix.**
    Auto-fix with per-category switches and confidence choices, word and sentence timing, visual feedback, undo, and a recent fixes list.

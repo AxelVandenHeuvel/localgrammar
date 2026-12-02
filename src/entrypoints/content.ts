@@ -2,7 +2,12 @@ import { defineContentScript } from 'wxt/utils/define-content-script';
 
 import { FieldSession } from '../content/field-session';
 import { RemoteChecker } from '../engine/client';
-import { isCheckableField } from '../fields/eligibility';
+import type { Checker } from '../engine/types';
+import { findField, isCheckable, isEditableTextField } from '../fields/eligibility';
+import { PlainField } from '../fields/plain-field';
+import { RichField } from '../fields/rich-field';
+import { HighlightUnderlines } from '../ui/highlight-underlines';
+import { MirrorUnderlines } from '../ui/mirror-underlines';
 
 /** How often to notice that the active field was removed or became read-only. */
 const CLEANUP_INTERVAL = 1000;
@@ -19,15 +24,18 @@ export default defineContentScript({
     let session: FieldSession | undefined;
 
     const endSession = () => {
-      session?.destroy();
+      const ended = session;
       session = undefined;
+      ended?.destroy();
     };
 
     const activate = (target: unknown) => {
-      if (session?.field === target && session?.isValid) return;
-      if (!isCheckableField(target)) return;
+      const element = findField(target);
+      if (!element) return;
+      if (session?.field.element === element && session.field.isValid) return;
+      if (!isCheckable(element)) return;
       endSession();
-      session = new FieldSession(target, checker, ignored);
+      session = createSession(element, checker, ignored);
     };
 
     const onFieldEvent = (event: Event) => {
@@ -39,7 +47,7 @@ export default defineContentScript({
     ctx.addEventListener(window, 'input', onFieldEvent, { capture: true });
 
     ctx.setInterval(() => {
-      if (session && !session.isValid) endSession();
+      if (session && !session.field.isValid) endSession();
     }, CLEANUP_INTERVAL);
     // Runs when the extension is updated, reloaded, or removed while the page stays open.
     ctx.onInvalidated(endSession);
@@ -47,6 +55,24 @@ export default defineContentScript({
     activate(deepActiveElement());
   },
 });
+
+function createSession(element: HTMLElement, checker: Checker, ignored: Set<string>): FieldSession {
+  if (isEditableTextField(element)) {
+    return new FieldSession(
+      new PlainField(element),
+      (overlay) => new MirrorUnderlines(element, overlay),
+      checker,
+      ignored,
+    );
+  }
+  const field = new RichField(element);
+  return new FieldSession(
+    field,
+    (overlay) => new HighlightUnderlines(field, overlay),
+    checker,
+    ignored,
+  );
+}
 
 function deepActiveElement(): Element | null {
   let element = document.activeElement;

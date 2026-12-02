@@ -22,8 +22,11 @@ The full plan and milestones are in `docs/plan.md`.
   The worker and `harper.wasm` are built as real files inside the extension (paths in `src/engine/paths.ts`), because Chrome only runs workers from the extension's own origin, including under `pnpm dev`.
 - Message shapes live in `src/engine/protocol.ts`.
 - The content script (`src/entrypoints/content.ts`) runs one `FieldSession` (`src/content/field-session.ts`) for the most recently used field.
-- `src/fields/` decides which fields are checked and applies edits to them.
-- `src/ui/` draws the overlay: `text-mirror.ts` measures where text sits, `underlines.ts` draws over it, and `popover.ts` shows fixes.
+- `src/fields/` decides which fields are checked, and reads and edits them through the `Field` interface.
+  `PlainField` handles `textarea` and `input`, and `RichField` handles `contenteditable`.
+  `rich-text.ts` turns an editor's DOM into text with a map back to its text nodes.
+- `src/ui/` shows issues through the `Underlines` interface, and fixes in `popover.ts`.
+  `MirrorUnderlines` measures plain fields with `text-mirror.ts` and draws over them, and `HighlightUnderlines` uses the CSS Custom Highlight API for rich text.
   Use `paddingBox` for field geometry, because Chrome's `clientWidth` and `clientLeft` mean something different for an `input`.
 
 ## Rules
@@ -34,8 +37,11 @@ The full plan and milestones are in `docs/plan.md`.
 - Issue offsets are UTF-16 code units, matching JavaScript string indices.
 - Content scripts must not mutate a page's DOM inside editors except through native editing commands (`insertText`, `delete`).
   Never use `setRangeText` or set `value`, because they break undo.
+  Never wait (`await`) while text is selected for an edit, because the user's next key would replace it.
+  Always edit through `replaceSelection`, which sends the `beforeinput` event that editors need to keep their own document in sync.
   The only attribute we change is `spellcheck`, which is restored when checking stops.
   Our own UI lives in a shadow root.
 - WXT auto-imports are disabled; import everything explicitly (for example `import { browser } from 'wxt/browser'`).
 - TypeScript is pinned to 6.0 because `typescript-eslint` does not support TypeScript 7 yet.
 - Every behavior change comes with a unit or e2e test.
+  Changes to how rich text is edited must pass `tests/e2e/rich-editors.spec.ts`, which compares the DOM with the editors' own documents.
