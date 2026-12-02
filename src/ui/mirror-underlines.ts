@@ -1,12 +1,14 @@
+import type { Span } from '../engine/rebase';
 import type { Issue } from '../engine/types';
 import type { TextField } from '../fields/eligibility';
 import { type Overlay, deepElementFromPoint } from './overlay';
-import { HIT_MARGIN, type Underlines } from './underlines';
+import { type Underlines, nearestHit, nearestLine } from './underlines';
 import { TextMirror, type TextRect, paddingBox } from './text-mirror';
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
-const WAVE_HEIGHT = 4;
-const WAVE_STEP = 2;
+/** The wave matches Chrome's `wavy 2px` text decoration, used for rich text. */
+const WAVE_HEIGHT = 8;
+const WAVE_STEP = 5;
 
 interface Mark {
   issue: Issue;
@@ -34,6 +36,7 @@ export class MirrorUnderlines implements Underlines {
   private readonly content = document.createElement('div');
   private marks: Mark[] = [];
   private issues: readonly Issue[] = [];
+  private fixed: readonly Span[] = [];
 
   constructor(
     private readonly field: TextField,
@@ -47,8 +50,9 @@ export class MirrorUnderlines implements Underlines {
     overlay.append(this.mirror.element, this.clip);
   }
 
-  render(text: string, issues: readonly Issue[]): void {
+  render(text: string, issues: readonly Issue[], fixed: readonly Span[]): void {
     this.issues = issues;
+    this.fixed = fixed;
     this.mirror.setText(text);
     this.mirror.syncLayout();
     this.draw();
@@ -57,6 +61,7 @@ export class MirrorUnderlines implements Underlines {
 
   clear(): void {
     this.issues = [];
+    this.fixed = [];
     this.draw();
   }
 
@@ -72,16 +77,10 @@ export class MirrorUnderlines implements Underlines {
 
   issueAt(x: number, y: number): Issue | undefined {
     const geometry = this.geometry();
-    return this.marks.find(({ rect, element }) => {
-      if (element.hidden) return false;
-      const box = toViewport(rect, geometry);
-      return (
-        x >= box.left &&
-        x <= box.right &&
-        y >= box.top &&
-        y <= box.bottom + HIT_MARGIN * geometry.scaleY
-      );
-    })?.issue;
+    const boxes = this.marks
+      .filter((mark) => !mark.element.hidden)
+      .map((mark) => [mark.issue, toViewport(mark.rect, geometry)] as const);
+    return nearestHit(boxes, x, y);
   }
 
   anchorFor(issue: Issue, y?: number): DOMRect | undefined {
@@ -90,7 +89,7 @@ export class MirrorUnderlines implements Underlines {
       .filter((mark) => mark.issue === issue && !mark.element.hidden)
       .map((mark) => toViewport(mark.rect, geometry));
     if (y === undefined) return boxes[0];
-    return boxes.find((box) => y <= box.bottom + HIT_MARGIN * geometry.scaleY) ?? boxes.at(-1);
+    return nearestLine(boxes, y);
   }
 
   private draw(): void {
@@ -99,7 +98,11 @@ export class MirrorUnderlines implements Underlines {
         .measure(issue.start, issue.end)
         .map((rect) => ({ issue, rect, element: createMark(issue, rect) })),
     );
-    this.content.replaceChildren(...this.marks.map((mark) => mark.element));
+    // Fixed text sits below the underlines, so it never hides one that is right next to it.
+    const fixed = this.fixed.flatMap((span) =>
+      this.mirror.measure(span.start, span.end).map(createFixedMark),
+    );
+    this.content.replaceChildren(...fixed, ...this.marks.map((mark) => mark.element));
   }
 
   private reposition(): void {
@@ -167,16 +170,27 @@ function toViewport(rect: TextRect, geometry: Geometry): DOMRect {
   );
 }
 
-function createMark(issue: Issue, rect: TextRect): HTMLElement {
-  const mark = document.createElement('div');
-  mark.className = 'mark';
-  mark.dataset.category = issue.category;
-  Object.assign(mark.style, {
+function placeAt(element: HTMLElement, rect: TextRect): void {
+  Object.assign(element.style, {
     left: `${String(rect.left)}px`,
     top: `${String(rect.top)}px`,
     width: `${String(rect.width)}px`,
     height: `${String(rect.height)}px`,
   });
+}
+
+function createFixedMark(rect: TextRect): HTMLElement {
+  const mark = document.createElement('div');
+  mark.className = 'fixed';
+  placeAt(mark, rect);
+  return mark;
+}
+
+function createMark(issue: Issue, rect: TextRect): HTMLElement {
+  const mark = document.createElement('div');
+  mark.className = 'mark';
+  mark.dataset.category = issue.category;
+  placeAt(mark, rect);
 
   const svg = document.createElementNS(SVG_NAMESPACE, 'svg');
   svg.setAttribute('width', String(rect.width));
@@ -185,7 +199,7 @@ function createMark(issue: Issue, rect: TextRect): HTMLElement {
   const curves = Math.ceil(rect.width / WAVE_STEP);
   path.setAttribute(
     'd',
-    `M0 2q1 -2 ${String(WAVE_STEP)} 0${`t${String(WAVE_STEP)} 0`.repeat(curves)}`,
+    `M0 4q2.5 -5 ${String(WAVE_STEP)} 0${`t${String(WAVE_STEP)} 0`.repeat(curves)}`,
   );
   svg.append(path);
   mark.append(svg);

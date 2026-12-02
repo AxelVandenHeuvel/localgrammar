@@ -29,3 +29,9 @@ describe('manifest content security policy', () => {
     expect(csp).toContain("connect-src 'self' http://localhost:3000 ws://localhost:3000");
   });
 });
+
+describe('manifest permissions', () => {
+  it('asks only for the engine host and local settings', async () => {
+    expect((await manifestFor('build')).permissions).toEqual(['offscreen', 'storage']);
+  });
+});

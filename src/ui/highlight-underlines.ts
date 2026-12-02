@@ -1,8 +1,9 @@
+import type { Span } from '../engine/rebase';
 import type { Issue } from '../engine/types';
 import type { RichField } from '../fields/rich-field';
 import css from './highlight-underlines.css?inline';
 import { type Overlay, deepElementFromPoint } from './overlay';
-import { HIT_MARGIN, type Underlines } from './underlines';
+import { type Underlines, nearestHit, nearestLine } from './underlines';
 
 const PREFIX = 'localgrammar-';
 
@@ -19,6 +20,7 @@ export class HighlightUnderlines implements Underlines {
   /** Where the style sheet is installed. A shadow root does not use the document's styles. */
   private root: DocumentOrShadowRoot | undefined;
   private ranges = new Map<Issue, Range>();
+  private fixed: Range[] = [];
   private highlights = new Map<string, Highlight>();
   private active: Issue | undefined;
 
@@ -29,12 +31,17 @@ export class HighlightUnderlines implements Underlines {
     this.sheet.replaceSync(css);
   }
 
-  render(text: string, issues: readonly Issue[]): void {
+  render(text: string, issues: readonly Issue[], fixed: readonly Span[]): void {
     this.ranges = new Map();
+    this.fixed = [];
     if (this.field.readText() === text) {
       for (const issue of issues) {
         const range = this.field.range(issue.start, issue.end);
         if (range) this.ranges.set(issue, range);
+      }
+      for (const span of fixed) {
+        const range = this.field.range(span.start, span.end);
+        if (range) this.fixed.push(range);
       }
     }
     this.update();
@@ -42,6 +49,7 @@ export class HighlightUnderlines implements Underlines {
 
   clear(): void {
     this.ranges = new Map();
+    this.fixed = [];
     this.active = undefined;
     this.update();
     this.uninstallStyles();
@@ -62,14 +70,10 @@ export class HighlightUnderlines implements Underlines {
   }
 
   issueAt(x: number, y: number): Issue | undefined {
-    for (const [issue, range] of this.ranges) {
-      const isHit = visibleRects(range).some(
-        (rect) =>
-          x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom + HIT_MARGIN,
-      );
-      if (isHit) return issue;
-    }
-    return undefined;
+    const boxes = Array.from(this.ranges, ([issue, range]) =>
+      visibleRects(range).map((rect) => [issue, rect] as const),
+    ).flat();
+    return nearestHit(boxes, x, y);
   }
 
   anchorFor(issue: Issue, y?: number): DOMRect | undefined {
@@ -77,7 +81,7 @@ export class HighlightUnderlines implements Underlines {
     if (!range) return undefined;
     const rects = visibleRects(range).filter((rect) => this.isVisible(rect));
     if (y === undefined) return rects[0];
-    return rects.find((rect) => y <= rect.bottom + HIT_MARGIN) ?? rects.at(-1);
+    return nearestLine(rects, y);
   }
 
   private isVisible(rect: DOMRect): boolean {
@@ -93,6 +97,7 @@ export class HighlightUnderlines implements Underlines {
     const add = (name: string, range: Range) => {
       groups.set(name, [...(groups.get(name) ?? []), range]);
     };
+    for (const range of this.fixed) add(`${PREFIX}fixed`, range);
     for (const [issue, range] of this.ranges) {
       add(PREFIX + issue.category, range);
       if (issue === this.active) add(`${PREFIX}active-${issue.category}`, range);

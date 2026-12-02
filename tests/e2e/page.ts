@@ -1,4 +1,7 @@
+/// <reference types="chrome" />
 import type { BrowserContext, Page } from '@playwright/test';
+
+import { DEFAULT_SETTINGS, type Settings } from '../../src/settings/settings';
 
 const URL = 'https://localgrammar.test/';
 
@@ -47,4 +50,14 @@ export async function pointAtHighlight(
   }, text);
   if (!point) throw new Error(`"${text}" is not underlined`);
   await page.mouse[action](point.x, point.y);
+}
+
+/** Stores settings the way the popup does. Open pages pick them up right away. */
+export async function setAutoFix(
+  context: BrowserContext,
+  autoFix: Partial<Settings['autoFix']>,
+): Promise<void> {
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+  const settings: Settings = { autoFix: { ...DEFAULT_SETTINGS.autoFix, ...autoFix } };
+  await worker.evaluate((settings) => chrome.storage.local.set({ settings }), settings);
 }

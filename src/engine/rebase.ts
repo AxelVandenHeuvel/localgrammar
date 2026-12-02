@@ -1,5 +1,11 @@
 import type { Issue } from './types';
 
+/** A piece of text, between two UTF-16 offsets. */
+export interface Span {
+  start: number;
+  end: number;
+}
+
 const WORD_CHARACTER = /[\p{L}\p{N}'’_-]/u;
 
 function isWordCharacter(character: string | undefined): boolean {
@@ -7,12 +13,16 @@ function isWordCharacter(character: string | undefined): boolean {
 }
 
 /**
- * Carries issues over from `before` to `after`, so underlines follow their text between checks.
+ * Carries issues, or other spans, over from `before` to `after`, so underlines follow their text.
  *
- * Issues after the edit are shifted. Issues whose text was edited, or whose word was extended, are
- * dropped until the next check decides whether they still apply.
+ * Spans after the edit are shifted. Spans whose text was edited, or whose word was extended, are
+ * dropped, and for issues the next check decides whether they still apply.
  */
-export function rebaseIssues(issues: readonly Issue[], before: string, after: string): Issue[] {
+export function rebaseSpans<T extends Span>(
+  spans: readonly T[],
+  before: string,
+  after: string,
+): T[] {
   const shortest = Math.min(before.length, after.length);
   let prefix = 0;
   while (prefix < shortest && before[prefix] === after[prefix]) prefix++;
@@ -27,15 +37,15 @@ export function rebaseIssues(issues: readonly Issue[], before: string, after: st
   const editEnd = before.length - suffix;
   const delta = after.length - before.length;
 
-  return issues.flatMap((issue) => {
-    if (issue.end <= prefix) {
-      const extended = issue.end === prefix && isWordCharacter(after[issue.end]);
-      return extended ? [] : [issue];
+  return spans.flatMap((span) => {
+    if (span.end <= prefix) {
+      const extended = span.end === prefix && isWordCharacter(after[span.end]);
+      return extended ? [] : [span];
     }
-    if (issue.start >= editEnd) {
-      const start = issue.start + delta;
-      const extended = issue.start === editEnd && isWordCharacter(after[start - 1]);
-      return extended ? [] : [{ ...issue, start, end: issue.end + delta }];
+    if (span.start >= editEnd) {
+      const start = span.start + delta;
+      const extended = span.start === editEnd && isWordCharacter(after[start - 1]);
+      return extended ? [] : [{ ...span, start, end: span.end + delta }];
     }
     return [];
   });

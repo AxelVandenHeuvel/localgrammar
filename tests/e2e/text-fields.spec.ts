@@ -269,6 +269,9 @@ test.describe('popover', () => {
     await pointAtMark(page);
     await expect(popover(page)).toBeVisible();
     await expect(popover(page)).toContainText('Spelling');
+    // The fixes come first, ahead of the explanation and "Ignore".
+    await expect(popover(page).getByRole('button').first()).toHaveText('problem');
+    await expect(popover(page).getByRole('button').last()).toHaveText('Ignore');
 
     await popover(page).getByRole('button', { name: 'problem', exact: true }).click();
     const fixed = TEXT.replace('problm', 'problem');
@@ -284,6 +287,21 @@ test.describe('popover', () => {
     await page.keyboard.press('ControlOrMeta+z');
     await expect(field).toHaveValue(TEXT);
     await expect(marks(page)).toHaveCount(1);
+  });
+
+  test('opens from just outside the word, so it is easy to hit', async ({ context }) => {
+    const page = await open(
+      context,
+      `<textarea style="width: 400px; height: 100px">${TEXT}</textarea>`,
+    );
+    await page.locator('textarea').focus();
+    await expect(marks(page)).toHaveCount(1);
+    const box = await marks(page).first().boundingBox();
+    if (!box) throw new Error('No underline is visible');
+
+    // Below the wave, and past the end of the word.
+    await page.mouse.move(box.x + box.width + 4, box.y + box.height + 8);
+    await expect(popover(page)).toBeVisible();
   });
 
   test('works in inputs and closes when the pointer leaves', async ({ context }) => {

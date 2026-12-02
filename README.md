@@ -10,7 +10,8 @@ localgrammar is powered by [Harper](https://github.com/Automattic/harper), a fas
 
 > **Status:** early development.
 > Checking works in plain text boxes and rich text editors (`contenteditable`), but not in Google Docs.
-> Automatic fixes and settings are not built yet.
+> Automatic fixes can be turned on for each category in the popup.
+> Other settings, such as a personal dictionary, are not built yet.
 > See the [plan](docs/plan.md) for milestones.
 
 ## Development

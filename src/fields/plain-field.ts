@@ -10,6 +10,11 @@ export class PlainField implements Field {
     return this.element.isConnected && isEditableTextField(this.element);
   }
 
+  get hasFocus(): boolean {
+    const root = this.element.getRootNode() as Document | ShadowRoot;
+    return root.activeElement === this.element;
+  }
+
   get caret(): number | null {
     return this.element.selectionEnd;
   }
@@ -34,16 +39,15 @@ export class PlainField implements Field {
     return maxLength < 0 || length <= maxLength || length <= value.length;
   }
 
-  apply(edit: Edit, expected: string): Promise<void> {
-    this.applyNow(edit, expected);
-    return Promise.resolve();
+  apply(edit: Edit, expected: string): Promise<boolean> {
+    return Promise.resolve(this.applyNow(edit, expected));
   }
 
-  private applyNow(edit: Edit, expected: string): void {
+  private applyNow(edit: Edit, expected: string): boolean {
     const { element } = this;
     // Focusing can run page code that changes the field, so compare the text afterwards.
     element.focus({ preventScroll: true });
-    if (!this.isValid || element.value !== expected || !this.canApply(edit)) return;
+    if (!this.isValid || element.value !== expected || !this.canApply(edit)) return false;
 
     const { scrollLeft, scrollTop } = element;
     const selectionStart = element.selectionStart ?? edit.end;
@@ -53,7 +57,8 @@ export class PlainField implements Field {
     element.setSelectionRange(edit.start, edit.end);
     replaceSelection(element, edit.text);
 
-    if (element.value === applyToText(edit, expected)) {
+    const isApplied = element.value === applyToText(edit, expected);
+    if (isApplied) {
       element.setSelectionRange(
         mapOffset(selectionStart, edit),
         mapOffset(selectionEnd, edit),
@@ -66,8 +71,9 @@ export class PlainField implements Field {
       // The page handled the edit in its own way, so only make sure that nothing is selected.
       const end = element.selectionEnd ?? element.value.length;
       element.setSelectionRange(end, end);
-      return;
+      return false;
     }
     element.scrollTo({ left: scrollLeft, top: scrollTop, behavior: 'instant' });
+    return isApplied;
   }
 }

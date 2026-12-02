@@ -47,12 +47,23 @@ export function trimEdit(edit: Edit, text: string): Edit {
   };
 }
 
+/** Edits that can be made the way the user makes them, keeping the browser's undo history. */
+export type EditingCommand =
+  | { inputType: 'insertText'; text: string }
+  | { inputType: 'deleteContentBackward' }
+  | { inputType: 'insertParagraph' }
+  | { inputType: 'insertLineBreak' };
+
+/** The `execCommand` name for each command. */
+const EXEC_COMMANDS: Readonly<Record<EditingCommand['inputType'], string>> = {
+  insertText: 'insertText',
+  deleteContentBackward: 'delete',
+  insertParagraph: 'insertParagraph',
+  insertLineBreak: 'insertLineBreak',
+};
+
 /**
  * Replaces the selected text in a field, following the same steps as real typing.
- *
- * Browsers fire `beforeinput` when the user types, but Chrome does not when a script edits. Editors
- * such as Slate update their own document in response to it, and cancel it when they handle the
- * edit themselves. Without it, the page would show the fix while the editor kept the old text.
  *
  * @param targetRanges What is replaced, for rich text. Form fields have none.
  * @returns Whether the browser made the edit, rather than the page handling or blocking it.
@@ -62,11 +73,31 @@ export function replaceSelection(
   text: string,
   targetRanges: StaticRange[] = [],
 ): boolean {
-  const isDeletion = text === '';
+  const command: EditingCommand =
+    text === '' ? { inputType: 'deleteContentBackward' } : { inputType: 'insertText', text };
+  return runEditingCommand(field, command, targetRanges);
+}
+
+/**
+ * Edits a field at its selection, following the same steps as real typing.
+ *
+ * Browsers fire `beforeinput` when the user types, but Chrome does not when a script edits. Editors
+ * such as Slate update their own document in response to it, and cancel it when they handle the
+ * edit themselves. Without it, the page would show the edit while the editor kept the old text.
+ *
+ * @param targetRanges What is replaced, for rich text. Form fields have none.
+ * @returns Whether the browser made the edit, rather than the page handling or blocking it.
+ */
+export function runEditingCommand(
+  field: HTMLElement,
+  command: EditingCommand,
+  targetRanges: StaticRange[] = [],
+): boolean {
+  const data = command.inputType === 'insertText' ? command.text : null;
   const proceed = field.dispatchEvent(
     new InputEvent('beforeinput', {
-      inputType: isDeletion ? 'deleteContentBackward' : 'insertText',
-      data: isDeletion ? null : text,
+      inputType: command.inputType,
+      data,
       targetRanges,
       bubbles: true,
       cancelable: true,
@@ -78,5 +109,5 @@ export function replaceSelection(
   // execCommand is deprecated but has no replacement: it is the only way to edit a field that keeps
   // the browser's undo history. It also fires the `input` event that frameworks rely on.
   // eslint-disable-next-line @typescript-eslint/no-deprecated
-  return document.execCommand(isDeletion ? 'delete' : 'insertText', false, text);
+  return document.execCommand(EXEC_COMMANDS[command.inputType], false, data ?? undefined);
 }

@@ -1,11 +1,13 @@
-import { rebaseIssues, reuseIssues } from '../engine/rebase';
+import { type Span, rebaseSpans, reuseIssues } from '../engine/rebase';
 import { ParagraphChecker } from '../engine/paragraph-checker';
 import type { Checker, Fix, Issue } from '../engine/types';
-import { toEdit } from '../fields/edit';
+import { type Edit, applyToText, toEdit } from '../fields/edit';
 import type { Field } from '../fields/field';
+import type { Settings } from '../settings/settings';
 import { Overlay } from '../ui/overlay';
 import { SuggestionPopover } from '../ui/popover';
 import type { Underlines } from '../ui/underlines';
+import { chooseAutoFix, isFinished } from './auto-fix';
 
 /** How long to wait after a change before checking. */
 const CHECK_DELAY = 150;
@@ -18,6 +20,13 @@ const REFRESH_INTERVAL = 2000;
 const HOVER_OPEN_DELAY = 150;
 /** Long enough to move the pointer across the gap between the underline and the popover. */
 const HOVER_CLOSE_DELAY = 250;
+/** How long text that was fixed automatically stays marked. */
+const FIXED_MARK_DURATION = 1500;
+
+/** Text that was fixed automatically, marked until `until`. */
+interface FixedSpan extends Span {
+  until: number;
+}
 
 /** Checks one field and shows its issues, from creation until {@link destroy}. */
 export class FieldSession {
@@ -36,6 +45,8 @@ export class FieldSession {
   private isTooLong = false;
   private issues: Issue[] = [];
   private visibleIssues: Issue[] = [];
+  /** The text that the last check found `issues` in. Until it matches `text`, they are estimates. */
+  private checkedText: string | undefined;
 
   private checking = false;
   private checkAgain = false;
@@ -53,15 +64,30 @@ export class FieldSession {
   private openTimer: ReturnType<typeof setTimeout> | undefined;
   private closeTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** Whether an automatic fix is being applied. */
+  private autoFixing = false;
+  private fixed: FixedSpan[] = [];
+  private fixedTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Keys of issues that were fixed automatically. */
+  private readonly autoFixed = new Set<string>();
+  /** Keys of issues whose automatic fix the user undid, so it is never applied again. */
+  private readonly declined = new Set<string>();
+  /** Edits that would undo an automatic fix, so that two fixes can never undo each other forever. */
+  private readonly reversals = new Set<string>();
+  /** The text when the user last asked to undo, until the undo has changed it. */
+  private textBeforeUndo: string | undefined;
+
   /**
    * @param createUnderlines Creates the kind of underlines that suits the field.
    * @param ignored Keys of issues the user ignored, shared by every field on the page.
+   * @param settings Returns the current settings.
    */
   constructor(
     readonly field: Field,
     createUnderlines: (overlay: Overlay) => Underlines,
     checker: Checker,
     private readonly ignored: Set<string>,
+    private readonly settings: () => Settings,
   ) {
     this.checker = new ParagraphChecker(checker);
     this.underlines = createUnderlines(this.overlay);
@@ -89,6 +115,7 @@ export class FieldSession {
     if (this.updateFrame !== undefined) cancelAnimationFrame(this.updateFrame);
     clearTimeout(this.checkTimer);
     clearTimeout(this.typingTimer);
+    clearTimeout(this.fixedTimer);
     this.closePopover();
     this.underlines.clear();
     this.overlay.hide();
@@ -113,7 +140,8 @@ export class FieldSession {
     // Editors that cancel the browser's editing and do their own never fire `input`.
     element.addEventListener(
       'beforeinput',
-      () => {
+      (event) => {
+        if (event.inputType === 'historyUndo') this.onUndo();
         this.startTyping();
       },
       { signal },
@@ -222,7 +250,8 @@ export class FieldSession {
     const isTooLong = value === null;
     if (text !== this.text || isTooLong !== this.isTooLong) {
       this.closePopover();
-      this.issues = rebaseIssues(this.issues, this.text, text);
+      this.issues = rebaseSpans(this.issues, this.text, text);
+      this.fixed = rebaseSpans(this.fixed, this.text, text);
       this.text = text;
       this.isTooLong = isTooLong;
       clearTimeout(this.checkTimer);
@@ -250,7 +279,10 @@ export class FieldSession {
         if (this.isTooLong) this.restoreNativeSpellcheck();
         else this.replaceNativeSpellcheck();
         this.issues = reuseIssues(this.issues, issues);
+        this.checkedText = text;
+        this.noteUndoneFixes();
         this.render();
+        this.autoFix();
       } while (this.needsAnotherCheck());
     } catch (error) {
       // Without our engine, the browser's own spellcheck is better than nothing.
@@ -285,15 +317,19 @@ export class FieldSession {
       (issue) => issue.end !== typingAt && !this.ignored.has(this.ignoreKey(issue)),
     );
     if (this.openIssue && !this.visibleIssues.includes(this.openIssue)) this.closePopover();
-    if (this.visibleIssues.length === 0) {
+    if (!this.hasMarks()) {
       this.closePopover();
       this.underlines.clear();
       this.overlay.hide();
       return;
     }
     if (this.underlines.needsOverlay) this.overlay.show(this.field.element);
-    this.underlines.render(this.text, this.visibleIssues);
+    this.underlines.render(this.text, this.visibleIssues, this.fixed);
     this.underlines.setActive(this.openIssue);
+  }
+
+  private hasMarks(): boolean {
+    return this.visibleIssues.length > 0 || this.fixed.length > 0;
   }
 
   private sync(): void {
@@ -301,7 +337,9 @@ export class FieldSession {
       this.updateText();
       return;
     }
-    if (this.visibleIssues.length === 0) return;
+    // The cursor can leave a word or sentence without changing the text.
+    this.autoFix();
+    if (!this.hasMarks()) return;
     if (this.underlines.needsOverlay || this.openIssue) this.overlay.show(this.field.element);
     this.underlines.sync();
     // Close the popover if its text has moved out of view or been covered.
@@ -309,7 +347,7 @@ export class FieldSession {
   }
 
   private onViewportChange(): void {
-    if (this.visibleIssues.length === 0) return;
+    if (!this.hasMarks()) return;
     this.closePopover();
     if (this.field.isValid) this.underlines.sync();
   }
@@ -361,6 +399,8 @@ export class FieldSession {
   }
 
   private onKeyDown(event: KeyboardEvent): void {
+    // Editors with their own undo history handle the key instead of the browser.
+    if (isUndoKey(event) && event.composedPath().includes(this.field.element)) this.onUndo();
     if (event.key !== 'Escape' || !this.openIssue) return;
     // Close only our popover, not a dialog that the field may be in.
     event.preventDefault();
@@ -411,6 +451,100 @@ export class FieldSession {
     if (!this.listeners.signal.aborted) this.stopTyping();
   }
 
+  // Automatic fixes
+
+  /** Fixes the first issue that the user has finished writing and wants fixed automatically. */
+  private autoFix(): void {
+    if (this.autoFixing || this.composing || this.isTooLong) return;
+    // Estimated issues can be out of date, and fixing must not take focus from elsewhere.
+    if (this.checkedText !== this.text || !this.field.isValid || !this.field.hasFocus) return;
+    const caret = this.field.caret;
+    if (caret === null) return;
+
+    const modes = this.settings().autoFix;
+    const { text } = this;
+    for (const issue of this.issues) {
+      const key = this.ignoreKey(issue);
+      if (this.ignored.has(key) || this.declined.has(key)) continue;
+      if (!isFinished(issue, text, caret)) continue;
+      const fix = chooseAutoFix(issue, modes[issue.category], (candidate) =>
+        this.field.canApply(toEdit(issue, candidate)),
+      );
+      if (!fix) continue;
+      const edit = toEdit(issue, fix);
+      if (this.reversals.has(JSON.stringify([text.slice(edit.start, edit.end), edit.text]))) {
+        continue;
+      }
+      void this.applyAutoFix(key, edit, text);
+      // The next check finds what is left, in the fixed text.
+      return;
+    }
+  }
+
+  private async applyAutoFix(key: string, edit: Edit, text: string): Promise<void> {
+    this.autoFixing = true;
+    // Remembered first, so that an undo is noticed even if the page shows the fix late.
+    this.autoFixed.add(key);
+    this.reversals.add(JSON.stringify([edit.text, text.slice(edit.start, edit.end)]));
+    try {
+      const isApplied = await this.field.apply(edit, text);
+      if (this.listeners.signal.aborted) return;
+      if (!isApplied) {
+        // The page refused it, so trying again would only get in the way.
+        this.declined.add(key);
+        return;
+      }
+
+      // Mark the fixed text in the text as it is now, which can include what was typed since.
+      const result = applyToText(edit, text);
+      this.updateText();
+      const fixed: Span = { start: edit.start, end: edit.start + edit.text.length };
+      if (fixed.end > fixed.start) this.markFixed(rebaseSpans([fixed], result, this.text));
+    } finally {
+      this.autoFixing = false;
+    }
+  }
+
+  private markFixed(spans: Span[]): void {
+    const until = performance.now() + FIXED_MARK_DURATION;
+    this.fixed.push(...spans.map((span) => ({ ...span, until })));
+    this.render();
+    clearTimeout(this.fixedTimer);
+    this.fixedTimer = setTimeout(() => {
+      this.unmarkFixed();
+    }, FIXED_MARK_DURATION);
+  }
+
+  private unmarkFixed(): void {
+    const now = performance.now();
+    this.fixed = this.fixed.filter((span) => span.until > now);
+    this.render();
+    const next = Math.min(...this.fixed.map((span) => span.until));
+    if (Number.isFinite(next)) {
+      this.fixedTimer = setTimeout(() => {
+        this.unmarkFixed();
+      }, next - now);
+    }
+  }
+
+  private onUndo(): void {
+    this.textBeforeUndo = this.text;
+  }
+
+  /**
+   * Remembers which automatic fixes an undo has taken back, so they are not applied again.
+   *
+   * Call this once a check has found the issues in the current text.
+   */
+  private noteUndoneFixes(): void {
+    if (this.textBeforeUndo === undefined || this.textBeforeUndo === this.text) return;
+    this.textBeforeUndo = undefined;
+    for (const issue of this.issues) {
+      const key = this.ignoreKey(issue);
+      if (this.autoFixed.has(key)) this.declined.add(key);
+    }
+  }
+
   private closePopover(): void {
     clearTimeout(this.openTimer);
     clearTimeout(this.closeTimer);
@@ -426,4 +560,13 @@ export class FieldSession {
   private ignoreKey(issue: Issue): string {
     return JSON.stringify([issue.rule, this.text.slice(issue.start, issue.end)]);
   }
+}
+
+function isUndoKey(event: KeyboardEvent): boolean {
+  return (
+    (event.ctrlKey || event.metaKey) &&
+    !event.shiftKey &&
+    !event.altKey &&
+    event.key.toLowerCase() === 'z'
+  );
 }

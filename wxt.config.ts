@@ -30,7 +30,8 @@ export default defineConfig({
     return {
       name: 'localgrammar',
       description: 'Open source grammar and spelling checker that runs entirely on your device.',
-      permissions: ['offscreen'],
+      // Storage holds settings on this device. It needs no network access.
+      permissions: ['offscreen', 'storage'],
       content_security_policy: {
         extension_pages: `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src ${connectSrc}`,
       },

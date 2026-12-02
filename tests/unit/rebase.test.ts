@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { rebaseIssues, reuseIssues } from '../../src/engine/rebase';
+import { rebaseSpans, reuseIssues } from '../../src/engine/rebase';
 import type { Issue } from '../../src/engine/types';
 
 /** Rebases an issue on `word` and returns the text it covers afterwards. */
@@ -14,11 +14,11 @@ function rebase(before: string, after: string, word = 'problm'): string | undefi
     message: '',
     fixes: [],
   };
-  const [rebased] = rebaseIssues([issue], before, after);
+  const [rebased] = rebaseSpans([issue], before, after);
   return rebased && after.slice(rebased.start, rebased.end);
 }
 
-describe('rebaseIssues', () => {
+describe('rebaseSpans', () => {
   it.each([
     ['unchanged text', 'A problm here.', 'A problm here.'],
     ['an insertion before', 'A problm here.', 'Such a big problm here.'],

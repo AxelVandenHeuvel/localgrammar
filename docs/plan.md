@@ -29,6 +29,9 @@ Harper is a rule-based checker written in Rust and compiled to WebAssembly.
 It is not an AI model: it uses a dictionary and hand-written grammar rules, so it is fast, deterministic, and needs no GPU.
 It is Apache-2.0 licensed and checks a paragraph in milliseconds.
 
+Harper misses contractions typed with a space instead of an apostrophe, such as `don t` or `I m`, because both halves can be real words.
+localgrammar adds its own rule for those, which takes priority over Harper wherever the two overlap.
+
 All engine access goes through a small `Checker` interface owned by localgrammar.
 This keeps Harper replaceable, and lets us add LanguageTool or an LLM later without touching the UI.
 
@@ -77,10 +80,11 @@ Chrome does not fire `beforeinput` for scripted edits, so we send it first and o
 Editors such as Slate update their own document in response to it.
 Without it, the page shows the fix while the editor keeps, and later saves, the old text.
 Selecting, editing, and deselecting happen in one step, because a key pressed while the text is selected would replace it.
-If the browser made the edit, the cursor goes back immediately.
-If the editor handled it, the cursor stays at the fix until the page shows the result, because the editor's own cursor is there too.
-Anything typed in that moment, usually about one frame, can land after the fix.
-That is acceptable for a click, but M3 must solve it before fixing text while the user types.
+If the page shows the edit at once, the cursor goes back immediately.
+Otherwise the cursor stays at the fix until the page shows the result, because the editor's own cursor is there too.
+Editors can also take a moment to catch up with the page after that, and Slate does both for single letters.
+So after every fix, keys that type are held back until the page has gone a whole frame without changing the text or the cursor, usually one or two frames.
+Then they are typed at the cursor, the same way fixes are made.
 Edits that would delete hidden content, images, or anything else that is not in the text are refused, and fixes are not offered while the user is composing text with an input method.
 Ctrl+Z (Cmd+Z on macOS) must always undo any fix localgrammar made, including auto-fixes.
 
@@ -111,7 +115,7 @@ The full WebAssembly binary adds about 21 MB to the extension.
 
 ## Auto-fix mode
 
-Auto-fix is off by default and can be turned on globally or per site from the popup.
+Auto-fix is off by default and is turned on from the popup.
 Each category has its own auto-fix setting, so you can auto-correct everything or only what you trust:
 
 | Category              | Examples                                | When it is applied            |
@@ -120,27 +124,31 @@ Each category has its own auto-fix setting, so you can auto-correct everything o
 | Grammar               | `I has` to `I have`, `the the` to `the` | After you finish the sentence |
 | Style and conciseness | `very unique` to `unique`               | After you finish the sentence |
 
-Spelling and grammar fixes wait until you have moved past them, because the right fix often depends on the words that follow.
-A fix is never applied to the text you are typing, and never in a way that moves your cursor unexpectedly.
+Fixes wait until you have moved past them, because the right fix often depends on the words that follow.
+A misspelling is fixed once the cursor has left the word.
+Other issues are fixed once the cursor has left a sentence that has ended, with punctuation followed by a space, or a line break.
+A fix is never applied to the text you are typing, never in a field that does not have focus, and never in a way that moves your cursor.
 
-Each category also has a confidence choice:
+Each category is set to one of:
 
-- **Only when certain:** apply a fix only when the engine offers exactly one suggestion.
+- **Off:** never fix automatically. This is the default.
+- **Certain:** apply a fix only when the engine offers exactly one suggestion.
 - **Best guess:** apply the engine's top suggestion even when there are several.
 
-The default is "only when certain" for every category.
-Each auto-fix shows a brief, subtle highlight so you notice it, and Ctrl+Z undoes it.
-A short "recent fixes" list in the popup lets you review and revert what was changed.
+Each auto-fix briefly tints the fixed text green so you notice it, and Ctrl+Z (Cmd+Z on macOS) undoes it.
+A fix that you undo is never applied again on that page, but stays underlined.
 
 Harper's rules cover spelling and grammar well, but its conciseness rules are limited.
 For example, it does not flag `in order to`.
-Its `WordChoice` kind also mixes real mistakes (`could of`) with style advice (`very unique`), so M3 must classify individual rules before auto-fixing them.
+Its `WordChoice` kind also mixes real mistakes (`could of`) with style advice (`very unique`), and its first suggestion for `very unique` is `very special`.
+Auto-fix therefore treats all of `WordChoice` as style for now, and classifying individual rules is planned for M4.
 Rewriting whole sentences for clarity or brevity needs the later AI layer, which will plug into the same per-category auto-fix settings.
 
 ## Settings
 
 - On or off globally, and per site.
-- Auto-fix on or off, globally and per site, with an on or off switch and a confidence choice for each category.
+- Auto-fix for each category: off, certain, or best guess (done in M3), and per site.
+- A short "recent fixes" list in the popup to review and revert automatic fixes.
 - Personal dictionary.
 - Enable or disable individual rules.
 - Dialect: American, British, Canadian, or Australian English.
@@ -195,10 +203,11 @@ localgrammar/
 3. **M2 - Rich text.** Done.
    Tested with ProseMirror, Lexical, Slate, and Quill, comparing each editor's own document with the page.
    The same experience in `contenteditable`, tested on generic editors and React-controlled fields.
-4. **M3 - Auto-fix.**
-   Auto-fix with per-category switches and confidence choices, word and sentence timing, visual feedback, undo, and a recent fixes list.
+4. **M3 - Auto-fix.** Done.
+   Auto-fix with a setting for each category, word and sentence timing, visual feedback, and undo.
+   Keys typed while an editor is still applying any fix are held back and typed at the cursor.
 5. **M4 - Settings.**
-   Popup, options page, personal dictionary, per-site controls, rule toggles, and dialects.
+   Options page, personal dictionary, per-site controls, rule toggles and classification, a recent fixes list, and dialects.
 6. **M5 - Hardening and release.**
    Test on real sites (Gmail, GitHub, Reddit, Slack web, LinkedIn), tune performance on long documents, and publish to the Chrome Web Store.
 

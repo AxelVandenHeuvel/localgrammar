@@ -38,21 +38,27 @@ export class SuggestionPopover {
   show({ issue, original, fixes, anchor, onFix, onIgnore }: PopoverOptions): void {
     this.element.dataset.category = issue.category;
 
-    const header = create('div', 'category', CATEGORY_LABELS[issue.category]);
-    const message = create('p', 'message');
-    message.append(...formatMessage(issue.message));
-
-    const actions = create('div', 'actions');
+    // The fixes come first, because applying one is what the popover is usually opened for.
+    const fixButtons = create('div', 'fixes');
     for (const fix of fixes.slice(0, MAX_FIXES)) {
-      actions.append(
+      fixButtons.append(
         createButton('fix', fixLabel(fix, original), () => {
           onFix(fix);
         }),
       );
     }
-    actions.append(createButton('ignore', 'Ignore', onIgnore));
 
-    this.element.replaceChildren(header, message, actions);
+    const header = create('div', 'header');
+    header.append(
+      create('span', 'category', CATEGORY_LABELS[issue.category]),
+      createButton('ignore', 'Ignore', onIgnore),
+    );
+    const message = create('p', 'message');
+    message.append(...formatMessage(issue.message));
+
+    const explanation = create('div', 'explanation');
+    explanation.append(header, message);
+    this.element.replaceChildren(...(fixes.length > 0 ? [fixButtons] : []), explanation);
     this.element.hidden = false;
     this.place(anchor);
   }

@@ -4,6 +4,8 @@
   --text: #1c1d21;
   --muted: #61646d;
   --border: #e4e5e9;
+  --track: #f0f1f3;
+  --bg-raised: #ffffff;
   --ok: #1f8a4c;
   --pending: #b7791f;
   --error: #c53030;
@@ -15,6 +17,8 @@
     --text: #ececef;
     --muted: #9a9ca5;
     --border: #2f3036;
+    --track: #2a2b31;
+    --bg-raised: #3a3b43;
     --ok: #48bb78;
     --pending: #ecc94b;
     --error: #fc8181;
@@ -83,4 +87,111 @@ body {
 
 .status[data-state='error'] .dot {
   background: var(--error);
+}
+
+.section {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.hint {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-wrap: pretty;
+}
+
+.hint strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.settings {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* The same colors as the underlines, so each row is easy to match with what it fixes. */
+.setting[data-category='spelling'] {
+  --category: #e5484d;
+}
+
+.setting[data-category='grammar'] {
+  --category: #3e7bfa;
+}
+
+.setting[data-category='style'] {
+  --category: #8e63e6;
+}
+
+.setting-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.setting-label::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--category);
+  content: '';
+}
+
+.segmented {
+  display: flex;
+  flex: none;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--track);
+}
+
+.segmented label {
+  position: relative;
+  padding: 3px 9px;
+  white-space: nowrap;
+  border-radius: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
+.segmented label:hover {
+  color: var(--text);
+}
+
+/* Hidden but still focusable. Clicks reach it through its label. */
+.segmented input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.segmented label:has(input:checked) {
+  background: var(--bg-raised);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 16%);
+  color: var(--text);
+}
+
+.segmented label:has(input:focus-visible) {
+  outline: 2px solid #3e7bfa;
+  outline-offset: 1px;
 }

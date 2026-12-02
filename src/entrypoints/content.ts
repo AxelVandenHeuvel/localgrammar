@@ -6,6 +6,8 @@ import type { Checker } from '../engine/types';
 import { findField, isCheckable, isEditableTextField } from '../fields/eligibility';
 import { PlainField } from '../fields/plain-field';
 import { RichField } from '../fields/rich-field';
+import { DEFAULT_SETTINGS, type Settings } from '../settings/settings';
+import { loadSettings, watchSettings } from '../settings/storage';
 import { HighlightUnderlines } from '../ui/highlight-underlines';
 import { MirrorUnderlines } from '../ui/mirror-underlines';
 
@@ -20,6 +22,15 @@ export default defineContentScript({
   main(ctx) {
     const checker = new RemoteChecker();
     const ignored = new Set<string>();
+    // Nothing is fixed automatically until the settings say so.
+    let settings: Settings = DEFAULT_SETTINGS;
+    const getSettings = () => settings;
+    void loadSettings().then((loaded) => {
+      settings = loaded;
+    });
+    watchSettings((changed) => {
+      settings = changed;
+    }, ctx.signal);
     // Only the most recently used field is checked. Its underlines stay when it loses focus.
     let session: FieldSession | undefined;
 
@@ -35,7 +46,7 @@ export default defineContentScript({
       if (session?.field.element === element && session.field.isValid) return;
       if (!isCheckable(element)) return;
       endSession();
-      session = createSession(element, checker, ignored);
+      session = createSession(element, checker, ignored, getSettings);
     };
 
     const onFieldEvent = (event: Event) => {
@@ -56,13 +67,19 @@ export default defineContentScript({
   },
 });
 
-function createSession(element: HTMLElement, checker: Checker, ignored: Set<string>): FieldSession {
+function createSession(
+  element: HTMLElement,
+  checker: Checker,
+  ignored: Set<string>,
+  settings: () => Settings,
+): FieldSession {
   if (isEditableTextField(element)) {
     return new FieldSession(
       new PlainField(element),
       (overlay) => new MirrorUnderlines(element, overlay),
       checker,
       ignored,
+      settings,
     );
   }
   const field = new RichField(element);
@@ -71,6 +88,7 @@ function createSession(element: HTMLElement, checker: Checker, ignored: Set<stri
     (overlay) => new HighlightUnderlines(field, overlay),
     checker,
     ignored,
+    settings,
   );
 }
 

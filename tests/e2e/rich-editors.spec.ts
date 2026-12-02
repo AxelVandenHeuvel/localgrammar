@@ -3,6 +3,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import { bundleEditor } from './editors/bundle';
 import type { Content } from './editors/harness';
 import { expect, test } from './fixtures';
+import { setAutoFix } from './page';
 
 const URL = 'https://localgrammar.test/';
 const LINE_HEIGHT = 30;
@@ -271,23 +272,30 @@ for (const { name, file, bold } of editors) {
       await page.mouse.down();
       await Promise.all([page.mouse.up(), page.keyboard.type('abc')]);
 
-      // Editors that render later keep their cursor at the fix until then, so these keys can land
-      // there. They must never be lost, replace anything, or differ between the model and DOM.
-      const atCaret = { text: `${FIRST_FIXED}\n${SECOND}abc`, bold };
-      const atFix = {
-        text: `${FIRST_FIXED.replace('problem', 'problemabc')}\n${SECOND}`,
-        bold,
-      };
-      await expect(async () => {
-        const model = await readModel(page);
-        expect([atCaret, atFix]).toContainEqual(model);
-        expect(await readDom(page)).toEqual(model);
-      }).toPass({ timeout: 5000 });
+      // Editors that render later keep their cursor at the fix until then, so keys are held back
+      // and typed at the caret afterwards. They must never be lost or land at the fix.
+      await expectDocument(page, [FIRST_FIXED, `${SECOND}abc`], bold);
       // It must also still be like that after everything has settled.
       await page.waitForTimeout(700);
-      const model = await readModel(page);
-      expect([atCaret, atFix]).toContainEqual(model);
-      expect(await readDom(page)).toEqual(model);
+      await expectDocument(page, [FIRST_FIXED, `${SECOND}abc`], bold);
+    });
+
+    test('fixes misspellings automatically while the user keeps typing', async ({ context }) => {
+      await setAutoFix(context, { spelling: 'best-guess' });
+      const page = await open(context, file);
+      await clickLineEnd(page, 1);
+      // Pauses between keys give each check time to finish while the user is still typing.
+      await page.keyboard.type(' A problm, teh end', { delay: 180 });
+
+      const fixedBold = isRich ? 'blem' : '';
+      await expectDocument(page, [FIRST_FIXED, `${SECOND_FIXED} A problem, the end`], fixedBold);
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('Next');
+      await expectDocument(
+        page,
+        [FIRST_FIXED, `${SECOND_FIXED} A problem, the end`, 'Next'],
+        fixedBold,
+      );
     });
 
     test('fixes a misspelling after the editor has lost focus', async ({ context }) => {

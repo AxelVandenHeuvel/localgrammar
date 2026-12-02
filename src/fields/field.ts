@@ -10,6 +10,9 @@ export interface Field {
   /** Whether the field is still on the page and editable. */
   readonly isValid: boolean;
 
+  /** Whether the field has focus, so editing it does not move focus away from somewhere else. */
+  readonly hasFocus: boolean;
+
   /** The cursor's offset in the text, or the end of the selection. */
   readonly caret: number | null;
 
@@ -38,6 +41,8 @@ export interface Field {
    *
    * Does nothing if the text is no longer `expected`. The user must never be able to type while
    * the edited text is selected, because that would replace it.
+   *
+   * @returns Whether the edit was made.
    */
-  apply(edit: Edit, expected: string): Promise<void>;
+  apply(edit: Edit, expected: string): Promise<boolean>;
 }

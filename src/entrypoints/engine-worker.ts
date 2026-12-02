@@ -8,18 +8,22 @@
 import { LocalLinter, createBinaryModuleFromUrl } from 'harper.js';
 import { defineUnlistedScript } from 'wxt/utils/define-unlisted-script';
 
+import { CombinedChecker } from '../engine/combined-checker';
+import { ContractionChecker } from '../engine/contraction-checker';
 import { HarperChecker } from '../engine/harper-checker';
 import { type WorkerRequest, type WorkerResponse, errorMessage } from '../engine/protocol';
+import type { Checker } from '../engine/types';
 import { HARPER_WASM_PATH } from '../engine/paths';
 
 declare const self: DedicatedWorkerGlobalScope;
 
 export default defineUnlistedScript(() => {
-  const ready: Promise<HarperChecker> = (async () => {
+  const ready: Promise<Checker> = (async () => {
     const binary = createBinaryModuleFromUrl(new URL(HARPER_WASM_PATH, self.location.origin).href);
     const linter = new LocalLinter({ binary });
     await linter.setup();
-    return new HarperChecker(linter);
+    // Our own rules are more specific than Harper's, so they win where both find an issue.
+    return new CombinedChecker(new ContractionChecker(), new HarperChecker(linter));
   })();
 
   self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {

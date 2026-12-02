@@ -269,6 +269,24 @@ test.describe('fixes', () => {
     await expect(field.locator('div').last()).toHaveText('Next');
   });
 
+  test('open from just outside the word, so it is easy to hit', async ({ context }) => {
+    const page = await open(context, editor(`<p>${TEXT}</p><p>The end</p>`));
+    await page.locator('#editor').focus();
+    await expect.poll(() => highlighted(page)).toEqual({ spelling: ['problm'] });
+    const box = await page.evaluate(() => {
+      const [range] = CSS.highlights.get('localgrammar-spelling') ?? [];
+      if (!(range instanceof Range)) return null;
+      const { right, bottom } = range.getBoundingClientRect();
+      return { right, bottom };
+    });
+    if (!box) throw new Error('"problm" is not underlined');
+
+    // Below the wave, and past the end of the word.
+    await page.mouse.move(box.right + 4, box.bottom + 8);
+    await expect(popover(page)).toBeVisible();
+    await expect(popover(page)).toContainText('Spelling');
+  });
+
   test('keep formatting inside the word', async ({ context }) => {
     const page = await open(context, editor('There is a pro<b>blm</b> here.'));
     const field = page.locator('#editor');
